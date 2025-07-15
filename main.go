@@ -1,4 +1,4 @@
-// main.go (最終整合版：索引、搜尋、統計、互動選單)
+// main.go (V2.1 最終優化版)
 package main
 
 import (
@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // 純 Go 的 SQLite 驅動，實現輕鬆跨平台編譯
+	_ "modernc.org/sqlite" // 純 Go 的 SQLite 驅動
 
 	"github.com/shakinm/xlsReader/xls"
 	"github.com/xuri/excelize/v2"
@@ -22,18 +22,27 @@ import (
 const dbFile = "./data_index.db"
 const rootPath = "./files"
 
+// 檢查並建立 files 資料夾的輔助函數
+func ensureFilesDirExists() bool {
+	if _, err := os.Stat(rootPath); os.IsNotExist(err) {
+		log.Printf("提示：找不到必要的 '%s' 資料夾。", rootPath)
+		log.Println("已為您自動建立。")
+		os.Mkdir(rootPath, 0755)
+		log.Printf("請將您所有的 Excel 檔案放入 '%s' 資料夾後，再重新執行此操作。", rootPath)
+		return false
+	}
+	return true
+}
+
 // --- 統計功能 ---
 func runStatistics() {
+	if !ensureFilesDirExists() {
+		return
+	}
 	var totalRows int64
 	var successCount, errorCount, skippedCount int
 	var failedFiles []string
-
 	fmt.Println("開始遞迴統計所有 Excel 檔案的行數...")
-
-	if _, err := os.Stat(rootPath); os.IsNotExist(err) {
-		log.Fatalf("錯誤: 根目錄 '%s' 不存在。", rootPath)
-	}
-
 	err := filepath.WalkDir(rootPath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -41,16 +50,13 @@ func runStatistics() {
 		if d.IsDir() {
 			return nil
 		}
-
 		lowerCaseName := strings.ToLower(d.Name())
 		if !strings.HasSuffix(lowerCaseName, ".xlsx") && !strings.HasSuffix(lowerCaseName, ".xls") {
 			skippedCount++
 			return nil
 		}
-
 		var fileRows int
 		var openErr error
-
 		if strings.HasSuffix(lowerCaseName, ".xlsx") {
 			f, err := excelize.OpenFile(path)
 			if err != nil {
@@ -83,7 +89,6 @@ func runStatistics() {
 				}
 			}
 		}
-
 		if openErr == nil {
 			fmt.Printf("檔名: %s, 行數: %d\n", path, fileRows)
 			totalRows += int64(fileRows)
@@ -95,11 +100,9 @@ func runStatistics() {
 		}
 		return nil
 	})
-
 	if err != nil {
 		log.Fatalf("遍歷目錄時出錯: %v", err)
 	}
-
 	fmt.Println("===================================")
 	fmt.Println("             處理結果匯總")
 	fmt.Println("-----------------------------------")
@@ -108,7 +111,6 @@ func runStatistics() {
 	fmt.Printf("無法處理的檔案數: %d\n", errorCount)
 	fmt.Printf("所有成功檔案的總行數為: %d\n", totalRows)
 	fmt.Println("-----------------------------------")
-
 	if len(failedFiles) > 0 {
 		fmt.Println("以下是無法處理的檔案列表:")
 		for _, filePath := range failedFiles {
@@ -120,8 +122,7 @@ func runStatistics() {
 
 // --- 索引功能 ---
 func setupDatabase() (*sql.DB, error) {
-	os.Remove(dbFile)
-	db, err := sql.Open("sqlite", dbFile) // 使用純 Go 驅動
+	db, err := sql.Open("sqlite", dbFile)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +140,12 @@ func setupDatabase() (*sql.DB, error) {
 }
 
 func buildIndex() {
+	if !ensureFilesDirExists() {
+		return
+	}
 	log.Println("開始最終索引構建 (僅處理 .xlsx 檔案)...")
 	startTime := time.Now()
+	os.Remove(dbFile)
 	db, err := setupDatabase()
 	if err != nil {
 		log.Fatalf("資料庫初始化失敗: %v", err)
@@ -156,9 +161,7 @@ func buildIndex() {
 		log.Fatalf("準備插入語句失敗: %v", err)
 	}
 	defer stmt.Close()
-
 	var totalRows, fileCount, errorCount int64
-
 	filepath.WalkDir(rootPath, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".xlsx") {
 			return nil
@@ -212,12 +215,7 @@ func buildIndex() {
 
 // --- 搜尋功能 ---
 func searchByID(identityCode string) {
-	if _, err := os.Stat(dbFile); os.IsNotExist(err) {
-		log.Printf("錯誤: 找不到資料庫檔案 '%s'。", dbFile)
-		log.Println("請先在主選單選擇『2』來建立資料索引。")
-		return
-	}
-	db, err := sql.Open("sqlite", dbFile) // 使用純 Go 驅動
+	db, err := sql.Open("sqlite", dbFile)
 	if err != nil {
 		log.Fatalf("打開資料庫失敗: %v", err)
 	}
@@ -262,27 +260,6 @@ func searchByID(identityCode string) {
 
 // --- 程式主入口 ---
 func main() {
-	// 如果程式執行時帶有參數，則使用指令模式 (給開發者使用)
-	if len(os.Args) > 1 {
-		command := os.Args[1]
-		switch command {
-		case "index":
-			buildIndex()
-		case "search":
-			if len(os.Args) < 3 {
-				fmt.Println("錯誤: 'search' 命令需要一個ID作為參數。")
-				return
-			}
-			searchByID(os.Args[2])
-		case "stats":
-			runStatistics()
-		default:
-			fmt.Printf("錯誤: 未知命令 '%s'\n", command)
-		}
-		return // 指令模式執行完畢後直接退出
-	}
-
-	// 如果沒有帶任何參數（例如，使用者直接雙擊.exe），則進入互動選單模式
 	scanner := bufio.NewScanner(os.Stdin)
 	for {
 		fmt.Println("\n===================================")
@@ -295,12 +272,18 @@ func main() {
 		fmt.Println("-----------------------------------")
 		fmt.Print("請輸入選項 [1, 2, 3, q] 並按下 Enter: ")
 
-		// 讀取使用者輸入
 		scanner.Scan()
 		choice := strings.TrimSpace(scanner.Text())
 
 		switch choice {
 		case "1":
+			// 【新增】在要求輸入ID前，先檢查資料庫是否存在
+			if _, err := os.Stat(dbFile); os.IsNotExist(err) {
+				fmt.Println("\n錯誤：尚未建立搜尋索引。")
+				fmt.Println("請先在主選單選擇 [2] 來建立資料庫。")
+				break // 中斷 switch，回到主選單
+			}
+
 			fmt.Print("請輸入要搜尋的完整身分證號: ")
 			scanner.Scan()
 			idToSearch := strings.TrimSpace(scanner.Text())
@@ -308,6 +291,15 @@ func main() {
 				searchByID(idToSearch)
 			}
 		case "2":
+			if _, err := os.Stat(dbFile); err == nil {
+				fmt.Print("警告：索引資料庫 'data_index.db' 已存在。您確定要刪除舊的資料庫並重新建立嗎？(y/N): ")
+				scanner.Scan()
+				confirm := strings.ToLower(strings.TrimSpace(scanner.Text()))
+				if confirm != "y" {
+					fmt.Println("操作已取消。")
+					break
+				}
+			}
 			fmt.Println("即將開始重建索引，此過程可能需要幾分鐘...")
 			buildIndex()
 		case "3":
