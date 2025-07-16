@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Excel 内容检索系统</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<div class="container">
+    <h1>Excel 内容检索系统</h1>
+
+    <div class="card">
+        <h2>1. 上传 ZIP 文件</h2>
+        <p>请上传包含 Excel (.xls, .xlsx) 文件的 ZIP 压缩档。</p>
+        <input type="file" id="zipFileInput" accept=".zip">
+        <button id="uploadButton">上传 ZIP 并索引</button>
+        <div id="uploadStatus" class="status"></div>
+        <div class="progress-area" id="uploadProgressArea" style="display: none;">
+            <progress id="uploadProgressBar" value="0" max="100"></progress>
+            <span id="uploadProgressText"></span>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>2. 依据单元格内容搜索</h2>
+        <div class="search-box">
+            <textarea id="searchInput" placeholder="可输入多行，每行一个关键字..." rows="5"></textarea>
+            <button id="searchButton">批量搜索</button>
+        </div>
+        <div id="searchStatus" class="status"></div>
+    </div>
+
+    <div class="card">
+        <h2>3. 数据管理</h2>
+        <div class="management-box">
+            <button id="rebuildButton">完整重建索引</button>
+            <button id="clearButton" class="danger">清除全部数据</button>
+        </div>
+        <div id="managementStatus" class="status"></div>
+        <div class="progress-area" id="rebuildProgressArea" style="display: none;">
+            <progress id="rebuildProgressBar" value="0" max="100"></progress>
+            <span id="rebuildProgressText"></span>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>实时日志</h2>
+        <div id="logContainer" class="log-box"></div>
+    </div>
+
+    <div class="card">
+        <h2>搜索结果</h2>
+        <div id="resultsContainer">
+            <p>请先进行搜索。</p>
+        </div>
+    </div>
+
+    <div class="card disclaimer">
+        <h4>⚠️ 免责声明 (Disclaimer)</h4>
+        <p>本软件按“原样”提供，不附带任何明示或暗示的保证，包括但不限于对适销性、特定目的的适用性和非侵权性的保证。</p>
+        <ul>
+            <li><strong>数据安全</strong>: 本工具所有操作均在您的本机电脑上完成，任何文件或数据都不会被上传至任何网络服务器。您应对自己的数据安全负全部责任。强烈建议您在使用本工具前，对重要数据进行备份。</li>
+            <li><strong>源代码透明</strong>: 本工具为开源软件，所有源代码均可在 <a href="https://github.com/lushi78778/searchExcel" target="_blank">GitHub</a> 上公开审查，以确保其安全性与透明度。</li>
+            <li><strong>责任限制</strong>: 在任何情况下，作者或贡献者均不对因使用或无法使用本软件而导致的任何索赔、损害或其他责任负责，无论是在合约、侵权或其他诉讼中。这包括但不限于数据遗失、数据不准确、或由您或第三方造成的损失。</li>
+            <li><strong>合规使用</strong>: 您有责任确保您对数据的使用方式符合您所在地区的法律法规，特别是与个人隐私和数据保护相关的法律。</li>
+            <li><strong>外部依赖</strong>: 本工具依赖 LibreOffice 进行文件格式转换。因 LibreOffice 本身的任何问题、错误或漏洞所造成的后果，本软件作者不承担任何责任。</li>
+        </ul>
+        <p><strong>使用本软件即表示您已阅读、理解并同意上述所有条款。</strong></p>
+    </div>
+</div>
+<script src="/static/js/main.js"></script>
+</body>
+</html>
