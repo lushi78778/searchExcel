@@ -1,0 +1,30 @@
+# docker-compose.yml
+
+# 使用 Docker Compose 的版本 '3.8'
+version: '3.8'
+
+# 定義我們應用程式的所有服務
+services:
+  # 為我們的 searchExcel 應用程式定義一個服務
+  search-excel-app:
+    # build 指令告訴 Docker Compose 如何建立這個服務的映像檔
+    build:
+      context: . # 使用當前目錄作為建置上下文
+      dockerfile: Dockerfile # 指定用哪個 Dockerfile 來建置
+
+    # ports 指令負責埠口映射，這正是您需要的！
+    # 格式是 "主機埠口:容器埠口"
+    ports:
+      - "8080:8080" # 將您電腦的 8080 埠口，映射到容器內部的 8080 埠口
+
+    # volumes 指令負責資料持久化，確保您的資料不會因容器重啟而遺失
+    volumes:
+      # 將主機的 ./files 目錄掛載到容器的 /app/files
+      # 這樣即使容器被刪除，您上傳的檔案也會保留在您的電腦上
+      - ./files:/app/files
+      # 將主機的 data.db 檔案掛載到容器中，確保資料庫持久化
+      - ./data.db:/app/data.db
+
+    # restart 策略，確保容器在意外關閉或 Docker 重啟後能自動啟動
+    restart: unless-stopped
+

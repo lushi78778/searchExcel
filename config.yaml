@@ -1,7 +1,8 @@
 server:
-  port: "8081"
+  port: "8080"
 paths:
   files_path: "./files"
-  libreoffice_path: "/Applications/LibreOffice.app/Contents/MacOS/soffice"
+  libreoffice_path: "/usr/bin/soffice"
+#  libreoffice_path: "/Applications/LibreOffice.app/Contents/MacOS/soffice"
 database:
   path: "./data.db"

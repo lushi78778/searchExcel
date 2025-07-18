@@ -1,0 +1,23 @@
+# .dockerignore
+
+# 忽略所有由 Go 模組、IDE 或測試產生的檔案
+.idea/
+.vscode/
+*.test
+*.out
+
+# 忽略 Git 相關檔案
+.git
+.gitignore
+
+# 忽略所有使用者上傳的資料和本地資料庫
+# 這是最重要的部分，能極大地縮小建置上下文的大小
+/files/
+/data.db
+
+# 忽略本地編譯的執行檔和打包結果
+/searchExcel
+/build/
+
+# 忽略 macOS 的系統檔案
+.DS_Store
