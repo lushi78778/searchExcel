@@ -1,74 +1,172 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Excel 内容检索系统</title>
-    <link rel="stylesheet" href="/static/css/style.css">
-</head>
-<body>
-<div class="container">
-    <h1>Excel 内容检索系统</h1>
-
-    <div class="card">
-        <h2>1. 上传 ZIP 文件</h2>
-        <p>请上传包含 Excel (.xls, .xlsx) 文件的 ZIP 压缩档。</p>
-        <input type="file" id="zipFileInput" accept=".zip">
-        <button id="uploadButton">上传 ZIP 并索引</button>
-        <div id="uploadStatus" class="status"></div>
-        <div class="progress-area" id="uploadProgressArea" style="display: none;">
-            <progress id="uploadProgressBar" value="0" max="100"></progress>
-            <span id="uploadProgressText"></span>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>搜表 · Excel 内容搜索</title>
+    <link rel="stylesheet" href="/static/css/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="搜表首页"
+        ><span class="brand-icon">表</span>搜表
+        <span class="brand-sub">Excel 内容搜索</span></a
+      ><span class="connection" id="connectionStatus" role="status"
+        >正在连接服务</span
+      >
+    </header>
+    <main>
+      <section class="intro">
+        <span class="eyebrow">你的本地表格资料库</span>
+        <h1>表格再多，也能一搜找到。</h1>
+        <p>
+          上传一个压缩包，自动整理所有层级的
+          Excel。输入姓名、编号或订单号，找到对应的整行数据。
+        </p>
+      </section>
+      <div id="environmentHint" class="notice" role="alert" hidden></div>
+      <div class="workspace">
+        <section class="card import-card" aria-labelledby="importTitle">
+          <div class="section-head">
+            <span class="step">01</span>
+            <h2 id="importTitle">导入资料</h2>
+          </div>
+          <p class="muted">只需上传 ZIP，其余交给搜表。</p>
+          <label class="dropzone" id="dropzone" for="zipFileInput"
+            ><span class="upload-symbol" aria-hidden="true">↑</span
+            ><strong>选择或拖入 ZIP 压缩包</strong
+            ><span>支持子文件夹和内嵌 ZIP · 最大 512 MB</span
+            ><span class="choose-file">选择压缩包</span
+            ><input type="file" id="zipFileInput" accept=".zip,application/zip"
+          /></label>
+          <div
+            id="uploadStatus"
+            class="status"
+            role="status"
+            aria-live="polite"
+          >
+            选择后自动上传，无需解压。
+          </div>
+          <div id="jobProgress" class="progress-area" hidden>
+            <div class="progress-label">
+              <span id="progressText">正在准备…</span
+              ><span id="progressPercent"></span>
+            </div>
+            <progress
+              id="progressBar"
+              max="100"
+              value="0"
+              aria-label="文件处理进度"
+            ></progress>
+          </div>
+          <details class="help">
+            <summary>怎样准备压缩包？</summary>
+            <p>
+              把 Excel 文件或文件夹压缩成 ZIP
+              后上传。文件夹可以有多层，里面还可以包含 ZIP。自动处理 .xlsx 和
+              .xls；其他格式会跳过。每个工作表的第一行作为表头。
+            </p>
+            <p>
+              最多 8 层内嵌 ZIP、合计 10000 项，递归解压总量不超过 2
+              GB。不支持加密压缩包或加密 Excel。
+            </p>
+          </details>
+        </section>
+        <section class="card search-card" aria-labelledby="searchTitle">
+          <div class="section-head">
+            <span class="step">02</span>
+            <h2 id="searchTitle">搜索表格</h2>
+            <span id="libraryStats" class="badge">读取资料库…</span>
+          </div>
+          <label for="searchInput" class="input-label">要查找什么？</label
+          ><textarea
+            id="searchInput"
+            rows="5"
+            placeholder="输入完整的姓名、编号或订单号&#10;批量查询时，每行输入一个关键词"
+          ></textarea>
+          <div class="search-actions">
+            <span class="muted"
+              >精确匹配整个单元格 · 最多 100 行<br /><kbd>Ctrl</kbd> /
+              <kbd>⌘</kbd> + <kbd>Enter</kbd> 搜索</span
+            ><button id="searchButton" type="button">
+              搜索资料 <span aria-hidden="true">→</span>
+            </button>
+          </div>
+          <div
+            id="searchStatus"
+            class="status"
+            role="status"
+            aria-live="polite"
+          ></div>
+          <div class="tip">
+            <span aria-hidden="true">i</span>
+            <p>
+              首次使用？先在左侧上传
+              ZIP。看到“处理完成”后，就可以搜索了。短姓名、短编号也支持。
+            </p>
+          </div>
+        </section>
+      </div>
+      <section class="card results-card" aria-labelledby="resultsTitle">
+        <div class="section-head">
+          <h2 id="resultsTitle">搜索结果</h2>
+          <button id="exportButton" class="secondary small" hidden>
+            导出结果 CSV
+          </button>
         </div>
-    </div>
-
-    <div class="card">
-        <h2>2. 依据单元格内容搜索</h2>
-        <div class="search-box">
-            <textarea id="searchInput" placeholder="可输入多行，每行一个关键字..." rows="5"></textarea>
-            <button id="searchButton">批量搜索</button>
-        </div>
-        <div id="searchStatus" class="status"></div>
-    </div>
-
-    <div class="card">
-        <h2>3. 数据管理</h2>
-        <div class="management-box">
-            <button id="rebuildButton">完整重建索引</button>
-            <button id="clearButton" class="danger">清除全部数据</button>
-        </div>
-        <div id="managementStatus" class="status"></div>
-        <div class="progress-area" id="rebuildProgressArea" style="display: none;">
-            <progress id="rebuildProgressBar" value="0" max="100"></progress>
-            <span id="rebuildProgressText"></span>
-        </div>
-    </div>
-
-    <div class="card">
-        <h2>实时日志</h2>
-        <div id="logContainer" class="log-box"></div>
-    </div>
-
-    <div class="card">
-        <h2>搜索结果</h2>
         <div id="resultsContainer">
-            <p>请先进行搜索。</p>
+          <div class="empty-state">
+            <span class="empty-icon" aria-hidden="true">⌕</span>
+            <h3>答案，就在你的表格里。</h3>
+            <p>输入关键词开始搜索，结果会显示文件来源、工作表和整行内容。</p>
+          </div>
         </div>
-    </div>
-
-    <div class="card disclaimer">
-        <h4>⚠️ 免责声明 (Disclaimer)</h4>
-        <p>本软件按“原样”提供，不附带任何明示或暗示的保证，包括但不限于对适销性、特定目的的适用性和非侵权性的保证。</p>
-        <ul>
-            <li><strong>数据安全</strong>: 本工具所有操作均在您的本机电脑上完成，任何文件或数据都不会被上传至任何网络服务器。您应对自己的数据安全负全部责任。强烈建议您在使用本工具前，对重要数据进行备份。</li>
-            <li><strong>源代码透明</strong>: 本工具为开源软件，所有源代码均可在 <a href="https://github.com/lushi78778/searchExcel" target="_blank">GitHub</a> 上公开审查，以确保其安全性与透明度。</li>
-            <li><strong>责任限制</strong>: 在任何情况下，作者或贡献者均不对因使用或无法使用本软件而导致的任何索赔、损害或其他责任负责，无论是在合约、侵权或其他诉讼中。这包括但不限于数据遗失、数据不准确、或由您或第三方造成的损失。</li>
-            <li><strong>合规使用</strong>: 您有责任确保您对数据的使用方式符合您所在地区的法律法规，特别是与个人隐私和数据保护相关的法律。</li>
-            <li><strong>外部依赖</strong>: 本工具依赖 LibreOffice 进行文件格式转换。因 LibreOffice 本身的任何问题、错误或漏洞所造成的后果，本软件作者不承担任何责任。</li>
-        </ul>
-        <p><strong>使用本软件即表示您已阅读、理解并同意上述所有条款。</strong></p>
-    </div>
-</div>
-<script src="/static/js/main.js"></script>
-</body>
+      </section>
+      <details class="card settings">
+        <summary>
+          资料管理与处理记录 <span class="muted">一般不需要操作</span>
+        </summary>
+        <div class="settings-content">
+          <div class="setting-row">
+            <div>
+              <strong>重新整理搜索数据</strong>
+              <p>
+                已有文件搜不到、升级后要启用短关键词搜索时使用。完成前保留原有索引。
+              </p>
+            </div>
+            <button id="rebuildButton" class="secondary">重新整理</button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>清空资料库</strong>
+              <p>删除所有已上传文件和搜索数据，无法撤销。</p>
+            </div>
+            <button id="clearButton" class="danger">清空全部数据</button>
+          </div>
+          <h3>最近处理记录</h3>
+          <div id="logContainer" class="log-box" role="log">
+            <p class="muted">暂无处理记录。</p>
+          </div>
+          <div id="managementStatus" role="status" class="status"></div>
+        </div>
+      </details>
+      <footer>
+        <span>文件与搜索数据保存在运行本服务的电脑上，请妥善备份。</span
+        ><a
+          href="https://github.com/lushi78778/searchExcel"
+          target="_blank"
+          rel="noopener noreferrer"
+          >开源项目 ↗</a
+        >
+        <details>
+          <summary>使用说明</summary>
+          <p>
+            搜索结果用于辅助查找，请以原始表格为准。请仅处理你有权使用的数据。文件转换依赖
+            LibreOffice，Docker 版已内置。
+          </p>
+        </details>
+      </footer>
+    </main>
+    <script src="/static/js/main.js"></script>
+  </body>
 </html>

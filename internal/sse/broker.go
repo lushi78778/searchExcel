@@ -1,13 +1,11 @@
-// internal/sse/broker.go
 package sse
 
 import (
 	"encoding/json"
-	"log"
 	"sync"
+	"time"
 )
 
-// ProgressUpdate 定義了我們向前端推送的進度訊息格式
 type ProgressUpdate struct {
 	Step      string `json:"step"`
 	Filename  string `json:"filename"`
@@ -15,84 +13,67 @@ type ProgressUpdate struct {
 	Total     int    `json:"total"`
 	Level     string `json:"level"`
 	Message   string `json:"message"`
+	Running   bool   `json:"running"`
+	Updated   int64  `json:"updated"`
 }
 
-// Broker 結構體管理所有 SSE 客戶端和訊息廣播
 type Broker struct {
-	clients        map[chan string]bool
-	mu             sync.Mutex
-	Notifier       chan []byte
-	newClients     chan chan string
-	closingClients chan chan string
+	mu      sync.Mutex
+	clients map[chan string]bool
+	current ProgressUpdate
 }
 
-var mainBroker *Broker
+func NewBroker() *Broker { return &Broker{clients: make(map[chan string]bool)} }
 
-func init() {
-	mainBroker = &Broker{
-		clients:        make(map[chan string]bool),
-		Notifier:       make(chan []byte, 1),
-		newClients:     make(chan chan string),
-		closingClients: make(chan chan string),
+var mainBroker = NewBroker()
+
+func GetBroker() *Broker                   { return mainBroker }
+func (b *Broker) Start()                   {}
+func (b *Broker) Snapshot() ProgressUpdate { b.mu.Lock(); defer b.mu.Unlock(); return b.current }
+
+// TryStart 在同一把锁下检查并占用任务槽，防止多个请求同时开始整理。
+func (b *Broker) TryStart(message string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.current.Running {
+		return false
+	}
+	b.publishLocked(ProgressUpdate{Step: "preparing", Message: message, Running: true})
+	return true
+}
+func (b *Broker) AddClient(c chan string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.clients[c] = true
+	data, _ := json.Marshal(b.current)
+	select {
+	case c <- string(data):
+	default:
 	}
 }
-
-// GetBroker 返回全域的 Broker 實例
-func GetBroker() *Broker {
-	return mainBroker
-}
-
-// Start 啟動 Broker 的監聽迴圈
-func (b *Broker) Start() {
-	go func() {
-		for {
-			select {
-			case s := <-b.newClients:
-				b.mu.Lock()
-				b.clients[s] = true
-				log.Println("SSE client added. Total clients:", len(b.clients))
-				b.mu.Unlock()
-			case s := <-b.closingClients:
-				b.mu.Lock()
-				delete(b.clients, s)
-				log.Println("SSE client removed. Total clients:", len(b.clients))
-				b.mu.Unlock()
-			case event := <-b.Notifier:
-				b.mu.Lock()
-				for clientMessageChan := range b.clients {
-					select {
-					case clientMessageChan <- string(event):
-					default:
-					}
-				}
-				b.mu.Unlock()
-			}
+func (b *Broker) RemoveClient(c chan string) { b.mu.Lock(); defer b.mu.Unlock(); delete(b.clients, c) }
+func (b *Broker) publishLocked(u ProgressUpdate) {
+	u.Updated = time.Now().UnixMilli()
+	b.current = u
+	data, _ := json.Marshal(u)
+	for c := range b.clients {
+		select {
+		case c <- string(data):
+		default:
 		}
-	}()
-}
-
-// AddClient 用於註冊新的客戶端
-func (b *Broker) AddClient(clientChan chan string) {
-	b.newClients <- clientChan
-}
-
-// RemoveClient 用於移除客戶端
-func (b *Broker) RemoveClient(clientChan chan string) {
-	b.closingClients <- clientChan
-}
-
-// Notify 將進度更新廣播給所有客戶端
-func (b *Broker) Notify(update ProgressUpdate) {
-	jsonData, err := json.Marshal(update)
-	if err != nil {
-		log.Printf("SSE notify error - failed to marshal json: %v", err)
-		return
 	}
-	b.Notifier <- jsonData
 }
-
-// Log 是一個方便的方法，用於發送純日誌訊息
+func (b *Broker) Notify(u ProgressUpdate) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	u.Running = b.current.Running && u.Step != "finished" && u.Step != "error"
+	b.publishLocked(u)
+}
 func (b *Broker) Log(level, message string) {
-	// 這裡對 Notify 的呼叫，在 Notify 的定義修正後，也會自動變為合法
-	b.Notify(ProgressUpdate{Level: level, Message: message})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	u := b.current
+	u.Level = level
+	u.Message = message
+	b.publishLocked(u)
 }

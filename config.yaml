@@ -1,8 +1,9 @@
+# 默认配置；Docker 版已内置 LibreOffice。
 server:
   port: "8080"
 paths:
   files_path: "./files"
+  # 本机路径无效时会自动查找，也可用 SOFFICE_PATH 环境变量覆盖。
   libreoffice_path: "/usr/bin/soffice"
-#  libreoffice_path: "/Applications/LibreOffice.app/Contents/MacOS/soffice"
 database:
   path: "./data.db"

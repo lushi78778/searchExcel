@@ -1,23 +1,22 @@
-# .dockerignore
-
-# 忽略所有由 Go 模組、IDE 或測試產生的檔案
-.idea/
-.vscode/
-*.test
-*.out
-
-# 忽略 Git 相關檔案
+# 版本控制、编辑器和系统生成文件。
 .git
 .gitignore
-
-# 忽略所有使用者上傳的資料和本地資料庫
-# 這是最重要的部分，能極大地縮小建置上下文的大小
-/files/
-/data.db
-
-# 忽略本地編譯的執行檔和打包結果
-/searchExcel
-/build/
-
-# 忽略 macOS 的系統檔案
+.idea/
+.vscode/
 .DS_Store
+
+# 录入数据、数据库及其日志或旧副本不能进入镜像。
+/files/
+/data.db*
+/backups/
+*.xlsx
+*.xls
+*.zip
+
+# 本地编译、测试和打包产物。
+/build/
+/searchExcel
+/excel-search
+*.test
+*.out
+*.backup

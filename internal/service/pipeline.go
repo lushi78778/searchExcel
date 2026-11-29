@@ -1,0 +1,253 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/xuri/excelize/v2"
+)
+
+// 各阶段使用有界队列，避免数据库写入较慢时积压整本工作簿。
+func workerCount(env string, fallback, maximum int) int {
+	n := min(runtime.GOMAXPROCS(0), fallback)
+	if value, err := strconv.Atoi(os.Getenv(env)); err == nil && value > 0 {
+		n = value
+	}
+	return max(1, min(n, maximum))
+}
+
+// 旧 records 表只用于兼容；新索引将表头、数据行和搜索键分开存储。
+func initializeSchema(db *sql.DB) error {
+	_, err := db.Exec(`
+ CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, identity_code TEXT NOT NULL, file_path TEXT, sheet_name TEXT, header_row_json TEXT, data_row_json TEXT);
+ CREATE INDEX IF NOT EXISTS idx_identity_code ON records(identity_code);
+ CREATE INDEX IF NOT EXISTS idx_records_file_path ON records(file_path);
+ CREATE TABLE IF NOT EXISTS excel_sheets(id INTEGER PRIMARY KEY,file_path TEXT NOT NULL,sheet_name TEXT NOT NULL,header_json TEXT NOT NULL,UNIQUE(file_path,sheet_name));
+ CREATE TABLE IF NOT EXISTS excel_rows(id INTEGER PRIMARY KEY,sheet_id INTEGER NOT NULL,row_number INTEGER NOT NULL,data_json TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS idx_excel_rows_sheet ON excel_rows(sheet_id);
+ CREATE TABLE IF NOT EXISTS cell_keys(value TEXT NOT NULL,row_id INTEGER NOT NULL,PRIMARY KEY(value,row_id)) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS idx_cell_keys_row ON cell_keys(row_id);
+ `)
+	return err
+}
+
+const clearSQL = `DELETE FROM cell_keys; DELETE FROM excel_rows; DELETE FROM excel_sheets; DELETE FROM records;`
+
+type indexRow struct {
+	number int
+	data   string
+	keys   []string
+}
+type indexBatch struct {
+	path, sheet, header string
+	rows                []indexRow
+	done                bool
+	err                 error
+}
+
+func readWorkbook(ctx context.Context, path string, f *excelize.File, emit func(indexBatch) error) (int, error) {
+	total := 0
+	for _, sheet := range f.GetSheetList() {
+		iter, err := f.Rows(sheet)
+		if err != nil {
+			return total, err
+		}
+		// 切换工作表前关闭迭代器，出错时也要释放资源。
+		count, readErr := func() (int, error) {
+			defer iter.Close()
+			if !iter.Next() {
+				return 0, iter.Error()
+			}
+			header, err := iter.Columns()
+			if err != nil {
+				return 0, err
+			}
+			headerJSON, _ := json.Marshal(header)
+			batch := indexBatch{path: path, sheet: sheet, header: string(headerJSON)}
+			rowNo := 1
+			count := 0
+			keyCount := 0
+			batchBytes := 0
+			flush := func() error {
+				if len(batch.rows) == 0 {
+					return nil
+				}
+				if err := emit(batch); err != nil {
+					return err
+				}
+				batch.rows = nil
+				keyCount = 0
+				batchBytes = 0
+				return nil
+			}
+			for iter.Next() {
+				if err := ctx.Err(); err != nil {
+					return count, err
+				}
+				rowNo++
+				cells, err := iter.Columns()
+				if err != nil {
+					return count, err
+				}
+				keys := make([]string, 0, len(cells))
+				seen := make(map[string]bool, len(cells))
+				for _, cell := range cells {
+					key := strings.TrimSpace(cell)
+					if key != "" && !seen[key] {
+						seen[key] = true
+						keys = append(keys, key)
+					}
+				}
+				if len(keys) == 0 {
+					continue
+				}
+				data, _ := json.Marshal(cells)
+				batch.rows = append(batch.rows, indexRow{rowNo, string(data), keys})
+				keyCount += len(keys)
+				batchBytes += len(data)
+				count++
+				if len(batch.rows) >= 128 || keyCount >= 2048 || batchBytes >= 1<<20 {
+					if err = flush(); err != nil {
+						return count, err
+					}
+				}
+			}
+			if err := iter.Error(); err != nil {
+				return count, err
+			}
+			return count, flush()
+		}()
+		total += count
+		if readErr != nil {
+			return total, fmt.Errorf("读取工作表「%s」失败：%w", sheet, readErr)
+		}
+	}
+	return total, nil
+}
+
+type indexWriter struct {
+	tx         *sql.Tx
+	files      map[string]bool
+	sheets     map[string]int64
+	statements map[string]*sql.Stmt
+}
+
+func newIndexWriter(tx *sql.Tx) *indexWriter {
+	return &indexWriter{tx: tx, files: map[string]bool{}, sheets: map[string]int64{}, statements: map[string]*sql.Stmt{}}
+}
+func (w *indexWriter) close() {
+	for _, stmt := range w.statements {
+		stmt.Close()
+	}
+}
+func (w *indexWriter) prepare(query string) (*sql.Stmt, error) {
+	if stmt := w.statements[query]; stmt != nil {
+		return stmt, nil
+	}
+	stmt, err := w.tx.Prepare(query)
+	if err == nil {
+		w.statements[query] = stmt
+	}
+	return stmt, err
+}
+func (w *indexWriter) beginFile(path string) error {
+	if w.files[path] {
+		return nil
+	}
+	for _, q := range []string{
+		"DELETE FROM records WHERE file_path=?",
+		"DELETE FROM cell_keys WHERE row_id IN (SELECT r.id FROM excel_rows r JOIN excel_sheets s ON s.id=r.sheet_id WHERE s.file_path=?)",
+		"DELETE FROM excel_rows WHERE sheet_id IN (SELECT id FROM excel_sheets WHERE file_path=?)",
+		"DELETE FROM excel_sheets WHERE file_path=?",
+	} {
+		if _, err := w.tx.Exec(q, path); err != nil {
+			return err
+		}
+	}
+	w.files[path] = true
+	return nil
+}
+func (w *indexWriter) write(batch indexBatch) error {
+	if err := w.beginFile(batch.path); err != nil {
+		return err
+	}
+	if len(batch.rows) == 0 {
+		return nil
+	}
+	sheetKey := batch.path + "\x00" + batch.sheet
+	sheetID := w.sheets[sheetKey]
+	if sheetID == 0 {
+		result, err := w.tx.Exec("INSERT INTO excel_sheets(file_path,sheet_name,header_json) VALUES(?,?,?)", batch.path, batch.sheet, batch.header)
+		if err != nil {
+			return err
+		}
+		sheetID, err = result.LastInsertId()
+		if err != nil {
+			return err
+		}
+		w.sheets[sheetKey] = sheetID
+	}
+	args := make([]any, 0, len(batch.rows)*3)
+	for _, row := range batch.rows {
+		args = append(args, sheetID, row.number, row.data)
+	}
+	query := "INSERT INTO excel_rows(sheet_id,row_number,data_json) VALUES" + strings.TrimSuffix(strings.Repeat("(?,?,?),", len(batch.rows)), ",") + " RETURNING id,row_number"
+	stmt, err := w.prepare(query)
+	if err != nil {
+		return err
+	}
+	result, err := stmt.Query(args...)
+	if err != nil {
+		return err
+	}
+	ids := make(map[int]int64, len(batch.rows))
+	for result.Next() {
+		var id int64
+		var number int
+		if err = result.Scan(&id, &number); err != nil {
+			result.Close()
+			return err
+		}
+		ids[number] = id
+	}
+	err = result.Err()
+	result.Close()
+	if err != nil {
+		return err
+	}
+	args = nil
+	flush := func() error {
+		if len(args) == 0 {
+			return nil
+		}
+		q := "INSERT INTO cell_keys(value,row_id) VALUES" + strings.TrimSuffix(strings.Repeat("(?,?),", len(args)/2), ",")
+		stmt, err := w.prepare(q)
+		if err != nil {
+			return err
+		}
+		_, err = stmt.Exec(args...)
+		args = nil
+		return err
+	}
+	for _, row := range batch.rows {
+		id, ok := ids[row.number]
+		if !ok {
+			return fmt.Errorf("行索引写入不完整")
+		}
+		for _, key := range row.keys {
+			args = append(args, key, id)
+			if len(args) >= 512 {
+				if err = flush(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return flush()
+}

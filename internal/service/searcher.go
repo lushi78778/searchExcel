@@ -1,16 +1,17 @@
-// internal/service/searcher.go
 package service
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"log"
-	"searchExcel/internal/config"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
 	_ "modernc.org/sqlite"
+
+	"searchExcel/internal/config"
 )
 
 type SearchResult struct {
@@ -28,35 +29,44 @@ func NewSearcherService() *SearcherService {
 	dbPath := config.Conf.Database.Path
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
-		log.Fatalf("Failed to open SQLite database: %v", err)
+		log.Fatalf("无法打开搜索数据库： %v", err)
 	}
-	createTableSQL := `CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, identity_code TEXT NOT NULL, file_path TEXT, sheet_name TEXT, header_row_json TEXT, data_row_json TEXT);`
-	if _, err = db.Exec(createTableSQL); err != nil {
-		log.Fatalf("Failed to create 'records' table: %v", err)
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec("PRAGMA busy_timeout=5000;"); err != nil {
+		log.Fatalf("数据库初始化失败：%v", err)
 	}
-	createIndexSQL := `CREATE INDEX IF NOT EXISTS idx_identity_code ON records (identity_code);`
-	if _, err = db.Exec(createIndexSQL); err != nil {
-		log.Fatalf("Failed to create index on 'identity_code': %v", err)
+	if err = initializeSchema(db); err != nil {
+		log.Fatalf("搜索数据库初始化失败：%v", err)
 	}
-	log.Println("SQLite database connected and table 'records' is ready.")
+	log.Println("搜索数据库已就绪。")
 	return &SearcherService{db: db}
 }
 
 func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResult, uint64, error) {
 	rawQueries := strings.Split(queryText, "\n")
 	var queries []string
+	seen := make(map[string]bool)
 	for _, q := range rawQueries {
 		trimmed := strings.TrimSpace(q)
-		if trimmed != "" {
+		if trimmed != "" && !seen[trimmed] {
+			seen[trimmed] = true
 			queries = append(queries, trimmed)
 		}
 	}
 
+	if len(queries) > 100 {
+		return nil, 0, errors.New("一次最多搜索 100 个不同关键词，请分批查询")
+	}
 	if len(queries) == 0 {
 		return make(map[string][]SearchResult), 0, nil
 	}
 
-	querySQL := "SELECT file_path, sheet_name, header_row_json, data_row_json FROM records WHERE identity_code = ?"
+	querySQL := `SELECT file_path,sheet_name,header_row_json,data_row_json FROM (
+ SELECT file_path,sheet_name,header_row_json,data_row_json FROM records WHERE identity_code=?
+ UNION
+ SELECT s.file_path,s.sheet_name,s.header_json,r.data_json FROM cell_keys k
+ JOIN excel_rows r ON r.id=k.row_id JOIN excel_sheets s ON s.id=r.sheet_id WHERE k.value=?
+ ) ORDER BY file_path,sheet_name LIMIT 200`
 	stmt, err := s.db.Prepare(querySQL)
 	if err != nil {
 		return nil, 0, err
@@ -67,10 +77,9 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 	var totalHits uint64
 
 	for _, identityCode := range queries {
-		rows, err := stmt.Query(identityCode)
+		rows, err := stmt.Query(identityCode, identityCode)
 		if err != nil {
-			log.Printf("Error querying for ID %s: %v", identityCode, err)
-			continue
+			return nil, 0, err
 		}
 
 		var currentQueryResults []SearchResult
@@ -79,10 +88,11 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 		for rows.Next() {
 			var filePath, sheetName, headerJSON, dataRowJSON string
 			if err := rows.Scan(&filePath, &sheetName, &headerJSON, &dataRowJSON); err != nil {
-				log.Printf("Error scanning row: %v", err)
-				continue
+				rows.Close()
+				return nil, 0, err
 			}
-			resultKey := filePath + sheetName + dataRowJSON
+			keyJSON, _ := json.Marshal([]string{filePath, sheetName, dataRowJSON})
+			resultKey := string(keyJSON)
 			if foundResults[resultKey] {
 				continue
 			}
@@ -103,7 +113,11 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 			})
 			foundResults[resultKey] = true
 		}
+		rowErr := rows.Err()
 		rows.Close()
+		if rowErr != nil {
+			return nil, 0, rowErr
+		}
 
 		if len(currentQueryResults) > 0 {
 			resultsByQuery[identityCode] = currentQueryResults
@@ -114,43 +128,25 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 	return resultsByQuery, totalHits, nil
 }
 
-// 其他方法保持不变 (IndexExcelFile, ClearIndex, GetDB)
+// IndexExcelFile 在调用方事务中替换单个文件的索引。
 func (s *SearcherService) IndexExcelFile(tx *sql.Tx, path string, f *excelize.File) (int, error) {
-	stmt, err := tx.Prepare("INSERT OR REPLACE INTO records(identity_code, file_path, sheet_name, header_row_json, data_row_json) VALUES(?, ?, ?, ?, ?)")
-	if err != nil {
-		return 0, fmt.Errorf("failed to prepare statement: %w", err)
+	writer := newIndexWriter(tx)
+	defer writer.close()
+	if err := writer.beginFile(path); err != nil {
+		return 0, err
 	}
-	defer stmt.Close()
-	var rowsIndexed int
-	for _, sheetName := range f.GetSheetList() {
-		rows, err := f.GetRows(sheetName, excelize.Options{RawCellValue: true})
-		if err != nil {
-			log.Printf("Warning: cannot get rows from sheet %s in file %s: %v", sheetName, path, err)
-			continue
-		}
-		if len(rows) < 2 {
-			continue
-		}
-		header := rows[0]
-		headerJSON, _ := json.Marshal(header)
-		for _, dataRow := range rows[1:] {
-			dataRowJSON, _ := json.Marshal(dataRow)
-			for _, cellValue := range dataRow {
-				trimmedCell := strings.TrimSpace(cellValue)
-				if len(trimmedCell) > 5 {
-					if _, err := stmt.Exec(trimmedCell, path, sheetName, headerJSON, dataRowJSON); err != nil {
-						log.Printf("Warning: failed to insert data for key '%s': %v", trimmedCell, err)
-					}
-				}
-			}
-			rowsIndexed++
-		}
-	}
-	return rowsIndexed, nil
+	return readWorkbook(context.Background(), path, f, writer.write)
 }
 func (s *SearcherService) ClearIndex() error {
-	_, err := s.db.Exec("DELETE FROM records; VACUUM;")
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(clearSQL); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 func (s *SearcherService) GetDB() *sql.DB {
 	return s.db
