@@ -1,0 +1,154 @@
+name: 构建与发布版本
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.0'
+      - '[0-9]+.[0-9]+.0'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已存在的主/次版本标签，例如 v2.3.0（补丁版本不发布）'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: 检查版本迭代
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.gate.outputs.tag }}
+      previous: ${{ steps.gate.outputs.previous }}
+      should_release: ${{ steps.gate.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 只发布主/次版本升级
+        id: gate
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: python3 scripts/release.py check "$RELEASE_TAG"
+      - name: 校验发布门禁
+        run: python3 -m unittest discover -s tests -p 'test_release.py'
+
+  test:
+    name: 标签版本测试 (${{ matrix.os }})
+    needs: version
+    if: needs.version.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: 无 CGO 测试与静态检查
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test ./...
+          go vet ./...
+      - name: 竞态检测
+        if: runner.os == 'Linux'
+        run: go test -race ./tests/...
+
+  build:
+    name: 构建 (${{ matrix.target }})
+    needs: [version, test]
+    if: needs.version.outputs.should_release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [windows/amd64, windows/arm64, darwin/amd64, darwin/arm64, linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+      - name: 编译并打包目标版本
+        env:
+          TARGET: ${{ matrix.target }}
+        run: bash scripts/build.sh "$TARGET"
+      - name: 生成附件名称
+        id: artifact
+        env:
+          TARGET: ${{ matrix.target }}
+        run: echo "name=package-${TARGET//\//-}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: build/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: 发布 Release
+    timeout-minutes: 10
+    needs: [version, build]
+    if: needs.version.outputs.should_release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
+      PREVIOUS_TAG: ${{ needs.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+      - name: 校验附件并生成版本说明
+        run: |
+          python3 scripts/release.py verify dist
+          python3 scripts/release.py notes "$RELEASE_TAG" --previous "$PREVIOUS_TAG" --output release-notes.md
+      - name: 上传全部附件后公开版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --json isDraft > release-state.json 2>/dev/null; then
+            if [ "$(python3 -c 'import json; print(json.load(open("release-state.json"))["isDraft"])')" != True ]; then
+              echo '该版本已公开发布，保留现有发布内容。'
+              exit 0
+            fi
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "搜表 $RELEASE_TAG" --notes-file release-notes.md
+          fi
+          gh release upload "$RELEASE_TAG" dist/*.zip dist/SHA256SUMS --clobber
+          gh release view "$RELEASE_TAG" --json assets > release-assets.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          expected = {p.name for p in Path('dist').iterdir() if p.is_file()}
+          actual = {a['name'] for a in json.load(open('release-assets.json'))['assets']}
+          if expected != actual:
+              raise SystemExit(f'发布附件不完整：{expected ^ actual}')
+          PY
+          gh release edit "$RELEASE_TAG" --notes-file release-notes.md --draft=false --latest

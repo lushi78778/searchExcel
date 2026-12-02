@@ -299,6 +299,8 @@ make fmt           # 统一格式化 cmd/ internal/ web/ tests/
 
 ### XLS 转换对照验证（开发用）
 
+维护者的持续集成与自动发布规则见 [构建与发布说明](https://github.com/lushi78778/searchExcel/blob/master/.github/README.md)。仅主/次版本升级自动发布，补丁版本不发布。
+
 可使用独立的 `cmd/xlsverify` CLI 将内置 Go 转换结果与 LibreOffice/Excel 生成的参考 `.xlsx` 逐表逐格比对（仅输出差异位置 JSON，不泄露单元格内容）：
 
 ```bash
