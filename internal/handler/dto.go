@@ -1,4 +1,10 @@
-package v1
+package handler
+
+// UploadResponse 返回压缩包接收结果，整理进度由状态接口提供。
+type UploadResponse struct {
+	Message  string `json:"message"`
+	FileName string `json:"file_name"`
+}
 
 // SearchRequest 接收按行分隔的精确搜索关键词。
 type SearchRequest struct {

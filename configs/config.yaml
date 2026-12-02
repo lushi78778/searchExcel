@@ -1,0 +1,8 @@
+# 高级配置示例；正常使用无需修改或提供配置文件。
+# 端口只是优先端口，被占用时程序会自动选择空闲端口。
+server:
+  port: "8080"
+paths:
+  files_path: "./files"
+database:
+  path: "./data.db"

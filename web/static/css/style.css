@@ -164,6 +164,11 @@ h1 {
   margin: 0;
   font-size: 14px;
 }
+.intro > .usage-note {
+  margin-top: 12px;
+  color: var(--ink);
+  line-height: 1.7;
+}
 h2 {
   font-size: 18px;
   margin: 0;
@@ -558,12 +563,6 @@ footer a {
   color: var(--muted);
   text-decoration: none;
   margin-left: auto;
-}
-footer details {
-  width: 100%;
-}
-footer p {
-  max-width: 800px;
 }
 @media (min-width: 1500px) {
   main {

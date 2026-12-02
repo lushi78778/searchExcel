@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 为指定平台编译并打包，只收录程序、前端资源、配置和使用说明。
+# 为指定平台交叉编译并打包（前端静态资源已通过 go:embed 内嵌至可执行文件）。
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 
 for tool in go zip; do
     if ! command -v "$tool" >/dev/null 2>&1; then
@@ -22,7 +22,6 @@ for target in "${TARGETS[@]}"; do
     esac
 done
 
-# 构建目录只存放可再生的编译产物。
 rm -rf ./build
 mkdir -p ./build
 failed=0
@@ -35,31 +34,34 @@ for target in "${TARGETS[@]}"; do
     [ "$target_os" != windows ] || binary_name="${APP_NAME}.exe"
     mkdir -p "$output_dir"
     echo "正在编译：$target"
-    if ! env CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" go build -trimpath -ldflags="-w -s" -o "$output_dir/$binary_name" .; then
+    if ! env CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" go build -trimpath -ldflags="-w -s" -o "$output_dir/$binary_name" ./cmd/server; then
         echo "编译失败：$target" >&2
         rm -rf "$output_dir"
         failed=$((failed + 1))
         continue
     fi
-    cp -R web "$output_dir/"
-    cp config.yaml README.md RELEASE_NOTES.md "$output_dir/"
+    mkdir -p "$output_dir/docs"
+    # 保留文档层级，并将源码仓库路径改为程序包中实际存在的位置。
+    sed -e 's|](configs/config.yaml)|](https://github.com/lushi78778/searchExcel/blob/master/configs/config.yaml)|g' \
+        -e 's|](docker-compose.yml)|](https://github.com/lushi78778/searchExcel/blob/master/docker-compose.yml)|g' \
+        -e 's|third_party/xlsimport/|licenses/xlsimport/|g' \
+        README.md > "$output_dir/README.md"
+    for document in docs/*.md; do
+        sed 's|third_party/xlsimport/|licenses/xlsimport/|g' "$document" > "$output_dir/docs/$(basename "$document")"
+    done
     # 随包提供移植模块许可和受 MPL 约束文件的可读 Go 源码。
     license_dir="$output_dir/licenses/xlsimport"
     mkdir -p "$license_dir/source"
-    cp internal/xlsimport/LICENSE internal/xlsimport/LICENSE-APACHE internal/xlsimport/NOTICE "$license_dir/"
-    for source in internal/xlsimport/*.go; do
-        case "$source" in *_test.go) continue ;; esac
-        cp "$source" "$license_dir/source/"
-    done
+    cp third_party/xlsimport/LICENSE third_party/xlsimport/LICENSE-APACHE third_party/xlsimport/NOTICE "$license_dir/"
+    cp internal/xlsimport/*.go "$license_dir/source/"
     if [ "$target_os" = windows ]; then
         cat > "$output_dir/start.bat" <<'BAT'
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
 echo 正在启动搜表，请保留程序窗口。
-start "搜表服务" "searchExcel.exe"
-timeout /t 2 /nobreak >nul
-start "" "http://127.0.0.1:8080"
+searchExcel.exe
+if errorlevel 1 pause
 BAT
     else
         launcher="start.sh"
@@ -70,17 +72,7 @@ BAT
 set -euo pipefail
 cd "$(dirname "$0")"
 echo '正在启动搜表，使用期间请保留此窗口。'
-./searchExcel &
-server_pid=$!
-trap 'kill "$server_pid" 2>/dev/null || true' EXIT INT TERM
-(
-    sleep 2
-    case "$(uname -s)" in
-        Darwin) open 'http://127.0.0.1:8080' || true ;;
-        Linux) if command -v xdg-open >/dev/null 2>&1; then xdg-open 'http://127.0.0.1:8080' >/dev/null 2>&1 || true; fi ;;
-    esac
-) &
-wait "$server_pid"
+exec ./searchExcel
 SH
         chmod +x "$output_dir/$launcher"
     fi

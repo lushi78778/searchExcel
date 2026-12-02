@@ -25,21 +25,31 @@ type SearcherService struct {
 	db *sql.DB
 }
 
-func NewSearcherService() *SearcherService {
-	dbPath := config.Conf.Database.Path
+// OpenSearcher 打开指定路径（或 ":memory:"）的 SQLite 数据库并初始化表结构。
+func OpenSearcher(dbPath string) (*SearcherService, error) {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
-		log.Fatalf("无法打开搜索数据库： %v", err)
+		return nil, err
 	}
 	db.SetMaxOpenConns(1)
 	if _, err = db.Exec("PRAGMA busy_timeout=5000;"); err != nil {
-		log.Fatalf("数据库初始化失败：%v", err)
+		_ = db.Close()
+		return nil, err
 	}
 	if err = initializeSchema(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &SearcherService{db: db}, nil
+}
+
+func NewSearcherService() *SearcherService {
+	ss, err := OpenSearcher(config.Conf.Database.Path)
+	if err != nil {
 		log.Fatalf("搜索数据库初始化失败：%v", err)
 	}
 	log.Println("搜索数据库已就绪。")
-	return &SearcherService{db: db}
+	return ss
 }
 
 func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResult, uint64, error) {
@@ -137,6 +147,7 @@ func (s *SearcherService) IndexExcelFile(tx *sql.Tx, path string, f *excelize.Fi
 	}
 	return readWorkbook(context.Background(), path, f, writer.write)
 }
+
 func (s *SearcherService) ClearIndex() error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -157,6 +168,11 @@ func (s *SearcherService) ClearIndex() error {
 	_, _ = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE);")
 	return nil
 }
+
 func (s *SearcherService) GetDB() *sql.DB {
 	return s.db
+}
+
+func (s *SearcherService) Close() error {
+	return s.db.Close()
 }

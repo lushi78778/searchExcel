@@ -1,7 +1,0 @@
-# 默认配置；表格转换使用程序内置的纯 Go 模块。
-server:
-  port: "8080"
-paths:
-  files_path: "./files"
-database:
-  path: "./data.db"

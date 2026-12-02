@@ -8,7 +8,8 @@ services:
         RUNTIME_IMAGE: ${RUNTIME_IMAGE:-docker.m.daocloud.io/library/alpine:3.22}
         GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
     ports:
-      - "8080:8080"
+      # 只固定容器内端口，主机端口由 Docker 自动选择，启动脚本读取后打开页面。
+      - "8080"
     environment:
       TZ: Asia/Shanghai
       EXTRACT_WORKERS: ${EXTRACT_WORKERS:-4}

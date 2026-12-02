@@ -240,6 +240,75 @@ func decryptRecords(rs []record, startIdx int, dec biffDecrypter) {
 	}
 }
 
+// EncryptDefaultStdRC4Stream 将明文 BIFF8 记录流（在首条 BOF 后插入 FILEPASS）使用默认保护密码 "VelvetSweatshop" 加密，供测试与验证使用。
+func EncryptDefaultStdRC4Stream(plainStream []byte, docID [16]byte, plainVerifier [16]byte) ([]byte, error) {
+	pwHash := md5.Sum(defaultPasswordUTF16LE())
+	var kbuf [336]byte
+	for i := 0; i < 16; i++ {
+		copy(kbuf[i*21:], pwHash[:5])
+		copy(kbuf[i*21+5:], docID[:])
+	}
+	h1 := md5.Sum(kbuf[:])
+	dec := &stdRC4Decrypter{}
+	copy(dec.baseKey[:], h1[:5])
+
+	verifierHash := md5.Sum(plainVerifier[:])
+	c0 := dec.blockCipher(0)
+	var encVerifier [16]byte
+	var encVerifierHash [16]byte
+	c0.XORKeyStream(encVerifier[:], plainVerifier[:])
+	c0.XORKeyStream(encVerifierHash[:], verifierHash[:])
+
+	fp := make([]byte, 54)
+	binary.LittleEndian.PutUint16(fp[0:2], 1)
+	binary.LittleEndian.PutUint16(fp[2:4], 1)
+	binary.LittleEndian.PutUint16(fp[4:6], 1)
+	copy(fp[6:22], docID[:])
+	copy(fp[22:38], encVerifier[:])
+	copy(fp[38:54], encVerifierHash[:])
+
+	rs, err := SplitRecords(plainStream)
+	if err != nil {
+		return nil, err
+	}
+	// 构建带 FILEPASS (位于 rs[0] BOF 之后) 的新流并校正 BOUNDSHEET 偏移。
+	fpRecLen := 4 + len(fp)
+	var withFP []byte
+	for idx, r := range rs {
+		data := append([]byte(nil), r.data...)
+		if r.id == 0x0085 && len(data) >= 4 {
+			off := binary.LittleEndian.Uint32(data[:4])
+			binary.LittleEndian.PutUint32(data[:4], off+uint32(fpRecLen))
+		}
+		hdr := make([]byte, 4)
+		binary.LittleEndian.PutUint16(hdr[0:2], r.id)
+		binary.LittleEndian.PutUint16(hdr[2:4], uint16(len(data)))
+		withFP = append(withFP, hdr...)
+		withFP = append(withFP, data...)
+		if idx == 0 {
+			fpHdr := make([]byte, 4)
+			binary.LittleEndian.PutUint16(fpHdr[0:2], 0x002f)
+			binary.LittleEndian.PutUint16(fpHdr[2:4], uint16(len(fp)))
+			withFP = append(withFP, fpHdr...)
+			withFP = append(withFP, fp...)
+		}
+	}
+	encRS, err := SplitRecords(withFP)
+	if err != nil {
+		return nil, err
+	}
+	decryptRecords(encRS, 2, dec)
+	var out []byte
+	for _, r := range encRS {
+		hdr := make([]byte, 4)
+		binary.LittleEndian.PutUint16(hdr[0:2], r.id)
+		binary.LittleEndian.PutUint16(hdr[2:4], uint16(len(r.data)))
+		out = append(out, hdr...)
+		out = append(out, r.data...)
+	}
+	return out, nil
+}
+
 func isUnencryptedRecord(id uint16) bool {
 	if isBOF(id) {
 		return true

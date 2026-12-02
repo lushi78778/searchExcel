@@ -1,19 +1,21 @@
-package sse
+package tests
 
 import (
 	"testing"
 	"time"
+
+	"searchExcel/internal/sse"
 )
 
 func TestProgressWithoutClientsAndReconnect(t *testing.T) {
-	b := NewBroker()
+	b := sse.NewBroker()
 	if !b.TryStart("开始") || b.TryStart("重复") {
 		t.Fatal("busy guard failed")
 	}
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 100; i++ {
-			b.Notify(ProgressUpdate{Step: "indexing", Processed: i, Total: 100})
+			b.Notify(sse.ProgressUpdate{Step: "indexing", Processed: i, Total: 100})
 		}
 		close(done)
 	}()
@@ -22,7 +24,7 @@ func TestProgressWithoutClientsAndReconnect(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("progress blocked without clients")
 	}
-	b.Notify(ProgressUpdate{Step: "finished", Message: "完成"})
+	b.Notify(sse.ProgressUpdate{Step: "finished", Message: "完成"})
 	if b.Snapshot().Running {
 		t.Fatal("task still running")
 	}

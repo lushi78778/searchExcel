@@ -101,7 +101,7 @@ func ReadFile(ctx context.Context, path string) (book *Workbook, err error) {
 			if readErr != nil {
 				return nil, readErr
 			}
-			return readBIFF(ctx, stream)
+			return ReadBIFF(ctx, stream)
 		}
 		return readAlternateXLS(ctx, f)
 	}
@@ -134,20 +134,20 @@ func ReadFile(ctx context.Context, path string) (book *Workbook, err error) {
 			return nil, readErr
 		}
 		if len(entry.Path) == 0 {
-			return readBIFF(ctx, stream)
+			return ReadBIFF(ctx, stream)
 		}
 		if fallback == nil {
 			fallback = stream
 		}
 	}
 	if fallback != nil {
-		return readBIFF(ctx, fallback)
+		return ReadBIFF(ctx, fallback)
 	}
 	return nil, fmt.Errorf("%w：缺少 Workbook 数据流", ErrMalformed)
 }
 
-func readBIFF(ctx context.Context, data []byte) (*Workbook, error) {
-	rs, e := records(data)
+func ReadBIFF(ctx context.Context, data []byte) (*Workbook, error) {
+	rs, e := SplitRecords(data)
 	if e != nil {
 		return nil, e
 	}
@@ -265,7 +265,7 @@ func readBIFF(ctx context.Context, data []byte) (*Workbook, error) {
 			}
 		case 0x00fc:
 			segs, last := continued(rs, i)
-			sharedStrings, e = readSST(segs)
+			sharedStrings, e = ParseSST(segs)
 			if e != nil {
 				return nil, fmt.Errorf("SST：%w", e)
 			}
@@ -503,7 +503,7 @@ func readSheet(ctx context.Context, rs []record, start int, name string, biff in
 					return out, ErrMalformed
 				}
 				cell.Kind = Number
-				cell.Number = readRK(binary.LittleEndian.Uint32(r.data[6:]))
+				cell.Number = DecodeRK(binary.LittleEndian.Uint32(r.data[6:]))
 			case 0x0205: // BOOLERR
 				if len(r.data) < 8 {
 					return out, ErrMalformed
@@ -614,7 +614,7 @@ func readSheet(ctx context.Context, rs []record, start int, name string, biff in
 					Row:    row,
 					Column: first + j,
 					Kind:   Number,
-					Number: readRK(binary.LittleEndian.Uint32(r.data[6+j*6:])),
+					Number: DecodeRK(binary.LittleEndian.Uint32(r.data[6+j*6:])),
 					Format: xfFormat(xfs, xf),
 				}); e != nil {
 					return out, e
@@ -782,7 +782,7 @@ func skipSubstream(ctx context.Context, rs []record, start int) (int, error) {
 	return 0, ErrMalformed
 }
 
-func readRK(v uint32) float64 {
+func DecodeRK(v uint32) float64 {
 	var f float64
 	if v&2 != 0 {
 		f = float64(int32(v) >> 2)

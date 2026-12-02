@@ -5,7 +5,7 @@
 ## 实现约束
 
 - 新模块全部使用 Go，禁止加入 C/C++ 源码、CGO、DLL 或其他原生桥接库。
-- 参考 LibreOffice 的 XLS 导入逻辑，逐步移植记录读取、Unicode 续段和格式处理，不移植完整 Calc 引擎。固定来源与许可见 [NOTICE](NOTICE)。
+- 参考 LibreOffice 的 XLS 导入逻辑，逐步移植记录读取、Unicode 续段和格式处理，不移植完整 Calc 引擎。固定来源与许可见 [NOTICE](../third_party/xlsimport/NOTICE)。
 - 复用已有纯 Go 依赖 `mscfb` 读取 OLE、`excelize` 写入 XLSX，无需新增 Office 运行时。
 - 准确和兼容优先，体积在结果可验证后权衡；不以截断字符串或跳过无法确定的数据来换取成功状态。
 
@@ -20,7 +20,7 @@
 ## 验证方法
 
 ```bash
-go test ./internal/xlsimport
+go test ./tests/...
 CGO_ENABLED=0 go build ./cmd/xlsverify
 ```
 

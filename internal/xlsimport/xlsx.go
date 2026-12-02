@@ -19,8 +19,8 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// 构建用于数据检索的值工作簿；对齐 LibreOffice 对单元格值、工作表名与内置/自定义数值格式的宽容处理。
-func (b *Workbook) buildXLSX(ctx context.Context) (f *excelize.File, err error) {
+// BuildXLSX 构建用于数据检索的值工作簿；对齐 LibreOffice 对单元格值、工作表名与内置/自定义数值格式的宽容处理。
+func (b *Workbook) BuildXLSX(ctx context.Context) (f *excelize.File, err error) {
 	if len(b.Sheets) == 0 {
 		return nil, ErrMalformed
 	}
@@ -41,7 +41,7 @@ func (b *Workbook) buildXLSX(ctx context.Context) (f *excelize.File, err error) 
 	styles := map[uint16]int{}
 	usedNames := map[string]bool{}
 	for i, sheet := range b.Sheets {
-		name := uniqueSheetName(sheet.Name, usedNames)
+		name := UniqueSheetName(sheet.Name, usedNames)
 		if i == 0 {
 			err = f.SetSheetName("Sheet1", name)
 		} else {
@@ -124,7 +124,7 @@ func (b *Workbook) createStyle(f *excelize.File, formatID uint16) int {
 // WriteXLSX 只创建新文件，验证完成前不向目标路径写入任何内容。
 // 直接使用 File.Write(io.Writer) 写入文件句柄，绕过 excelize.SaveAs 对路径 207 字节的人为限制。
 func (b *Workbook) WriteXLSX(ctx context.Context, dest string) error {
-	f, err := b.buildXLSX(ctx)
+	f, err := b.BuildXLSX(ctx)
 	if err != nil {
 		return err
 	}
@@ -372,7 +372,7 @@ func normalizeFormatCode(format string) string {
 	return localizedColorReplacer.Replace(format)
 }
 
-func uniqueSheetName(raw string, used map[string]bool) string {
+func UniqueSheetName(raw string, used map[string]bool) string {
 	cleaned := strings.Map(func(r rune) rune {
 		switch {
 		case r == '\\' || r == '/' || r == '?' || r == '*' || r == '[' || r == ']' || r == ':':

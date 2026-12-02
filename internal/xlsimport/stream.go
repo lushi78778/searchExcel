@@ -41,10 +41,10 @@ type record struct {
 	offset int
 }
 
-// records 按 BIFF 记录头拆分数据流，对齐 LibreOffice XclImpStream 的容错行为：
+// SplitRecords 按 BIFF 记录头拆分数据流，对齐 LibreOffice XclImpStream 的容错行为：
 // 1. 允许单条记录长度不超过剩余流字节（容忍第三方写入器超过 8224 的记录）；
 // 2. 在已经读到至少一个 EOF 后，遇到末尾填充、零记录或未清零的扇区尾字节时正常终止。
-func records(data []byte) ([]record, error) {
+func SplitRecords(data []byte) ([]record, error) {
 	if len(data) > maxStreamBytes {
 		return nil, ErrLimit
 	}
@@ -194,6 +194,20 @@ func (s *segments) unicodeString() (string, error) {
 		}
 	}
 	return text, nil
+}
+
+// ReadUnicodeSegments 从分段的原始字节切片依次读取指定数量的 BIFF8 Unicode 字符串。
+func ReadUnicodeSegments(data [][]byte, count int) ([]string, error) {
+	s := segments{data: data}
+	out := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		str, err := s.unicodeString()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, str)
+	}
+	return out, nil
 }
 
 // unicodeStringNoExt 读取不含富文本/音标头部的 BIFF8 字符串（如 RSTRING 的正文部分）。
@@ -350,9 +364,9 @@ func continued(rs []record, i int) ([][]byte, int) {
 	return data, i
 }
 
-// readSST 对齐 LibreOffice XclImpSst::ReadSst：
+// ParseSST 对齐 LibreOffice XclImpSst::ReadSst：
 // 顺序解析共享字符串表；若文件头声明的 count 略超出实际流尾，保留已解码条目而不中止。
-func readSST(data [][]byte) ([]string, error) {
+func ParseSST(data [][]byte) ([]string, error) {
 	s := segments{data: data}
 	if _, e := s.u32(); e != nil {
 		return nil, e
