@@ -554,6 +554,45 @@ progress::-webkit-progress-value {
 .log-box .error {
   color: var(--red);
 }
+.faq {
+  margin-top: 22px;
+}
+.faq > .muted {
+  margin: -5px 0 14px;
+}
+.faq-item {
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.faq-item > summary {
+  padding: 14px 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.faq-item[open] > summary {
+  color: var(--accent);
+}
+.faq-answer {
+  padding: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+.faq-answer p {
+  margin: 0 0 10px;
+}
+.faq-answer p:last-child {
+  margin-bottom: 0;
+}
+.faq-answer ol {
+  margin: 0;
+  padding-left: 24px;
+}
+.faq-answer li + li {
+  margin-top: 8px;
+}
+.faq-answer a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
 footer {
   display: flex;
   gap: 18px;
@@ -598,7 +637,8 @@ footer a {
     font-size: 13px;
   }
   .results-card,
-  .settings {
+  .settings,
+  .faq {
     margin-top: 16px;
   }
   .settings > summary > .muted {

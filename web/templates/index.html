@@ -155,6 +155,93 @@
           <div id="managementStatus" role="status" class="status"></div>
         </div>
       </details>
+      <section class="card faq" aria-labelledby="faqTitle">
+        <div class="section-head">
+          <h2 id="faqTitle">常见问题</h2>
+        </div>
+        <p class="muted">第一次使用？先看第一条。点击问题即可展开。</p>
+        <details class="faq-item">
+          <summary>1. 第一次使用，应该怎么操作？</summary>
+          <div class="faq-answer">
+            <ol>
+              <li>下载适合自己系统的程序包，<strong>完整解压后再运行</strong>。</li>
+              <li>
+                Windows 双击 <code>start.bat</code>，macOS 双击
+                <code>start.command</code>，Linux 运行 <code>start.sh</code>。
+              </li>
+              <li>程序会自动打开页面，<strong>使用期间请保留程序窗口</strong>。</li>
+              <li>把需要查询的 Excel 文件或文件夹压缩成 <strong>ZIP</strong>，拖入页面上传区。</li>
+              <li>
+                等待页面显示“处理完成”，再输入姓名、编号或订单号等<strong>完整单元格内容</strong>进行搜索。
+              </li>
+              <li>查看结果中的文件路径和整行数据，需要时下载来源文件或导出 CSV。</li>
+              <li>使用结束后，在程序窗口按 <kbd>Ctrl</kbd> + <kbd>C</kbd> 停止服务。</li>
+            </ol>
+          </div>
+        </details>
+        <details class="faq-item">
+          <summary>2. 可以直接上传 Excel 文件吗？</summary>
+          <div class="faq-answer">
+            <p>请先把 Excel 文件或文件夹压缩成 ZIP，再上传。目前仅支持 ZIP，不支持 RAR、7z。</p>
+          </div>
+        </details>
+        <details class="faq-item">
+          <summary>3. 压缩包里还有文件夹和 ZIP，需要自己解压吗？</summary>
+          <div class="faq-answer">
+            <p>不用。程序会自动处理各层文件夹和内嵌 ZIP 中的 Excel 文件。</p>
+          </div>
+        </details>
+        <details class="faq-item">
+          <summary>4. 旧版 .xls 需要安装 Office 吗？</summary>
+          <div class="faq-answer">
+            <p>不需要。程序内置转换功能，可以直接处理支持范围内的 .xls 文件。</p>
+          </div>
+        </details>
+        <details class="faq-item">
+          <summary>5. 上传后需要一直开着页面吗？</summary>
+          <div class="faq-answer">
+            <p>请先等文件上传完成。随后整理会在后台继续，刷新页面可以查看进度；使用期间请保留程序窗口。</p>
+          </div>
+        </details>
+        <details class="faq-item">
+          <summary>6. 明明有这个内容，为什么搜不到？</summary>
+          <div class="faq-answer">
+            <p>请先确认整理已完成，再输入完整的单元格内容。例如“张三”可以匹配“张三”，不能匹配“张三丰”。第一行作为表头，不参与搜索。</p>
+          </div>
+        </details>
+        <details class="faq-item">
+          <summary>7. 为什么同一内容出现了多次？</summary>
+          <div class="faq-answer">
+            <p>相同内容可能来自不同文件或不同导入批次。请查看结果中的完整文件路径；重复上传同一压缩包会保留为不同批次。</p>
+          </div>
+        </details>
+        <details class="faq-item">
+          <summary>8. 文件被删除、隔离或占用，会影响其他文件吗？</summary>
+          <div class="faq-answer">
+            <p>无法访问的文件会被跳过，其余正常文件继续处理。请在“资料管理与处理记录”中查看跳过的文件路径和原因；文件是否存在安全风险，请核对安全软件的记录。</p>
+          </div>
+        </details>
+        <details class="faq-item">
+          <summary>9. 文件保存在哪里，怎么备份？</summary>
+          <div class="faq-answer">
+            <p>资料保存在运行程序的电脑上。请先关闭程序，再一起备份程序目录中的 <code>files</code> 文件夹和 <code>data.db</code> 文件。<strong>“清空全部数据”无法撤销。</strong></p>
+          </div>
+        </details>
+        <details class="faq-item">
+          <summary>10. 开源地址、源码审查与免责声明在哪里？</summary>
+          <div class="faq-answer">
+            <p>
+              开源地址：<a href="https://github.com/lushi78778/searchExcel" target="_blank" rel="noopener noreferrer">GitHub · lushi78778/searchExcel ↗</a>。
+              欢迎自行或委托可信人员，按所使用的版本审查源码、依赖、构建流程及版本变更。
+            </p>
+            <p>开源及测试通过不代表经过独立安全审计，也不构成安全、准确性或兼容性保证。程序不判断用户提供的文件是否有病毒，也不会执行 Excel 宏。</p>
+            <p><strong>软件按“现状”提供。请仅处理有权使用的资料，使用前做好备份，并以原始表格核验搜索结果。</strong>使用者应自行承担数据授权、使用、部署和备份责任。在适用法律允许的范围内，作者及贡献者不对使用或无法使用本软件造成的损失承担责任；本说明不排除法律规定不得排除的责任。</p>
+            <p>
+              <a href="https://github.com/lushi78778/searchExcel/blob/master/README.md#免责声明" target="_blank" rel="noopener noreferrer">查看完整免责声明 ↗</a>
+            </p>
+          </div>
+        </details>
+      </section>
       <footer>
         <span>文件与搜索数据保存在运行本服务的电脑上，请妥善备份。</span
         ><a
