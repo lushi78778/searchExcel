@@ -1,6 +1,6 @@
 # 搜表（searchExcel）
 
-> 当前版本：**v2.4.0**（原生启动 · 自动选择端口 · 内置纯 Go XLS 转换）
+> 当前版本：**v2.5.0**（原生启动 · 自动选择端口 · 内置纯 Go XLS 转换）
 >
 > 项目仓库：[https://github.com/lushi78778/searchExcel](https://github.com/lushi78778/searchExcel) · [发布说明](docs/RELEASE_NOTES.md) · [XLS 模块说明](docs/xlsimport.md)
 
