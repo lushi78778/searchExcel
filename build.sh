@@ -43,6 +43,14 @@ for target in "${TARGETS[@]}"; do
     fi
     cp -R web "$output_dir/"
     cp config.yaml README.md RELEASE_NOTES.md "$output_dir/"
+    # 随包提供移植模块许可和受 MPL 约束文件的可读 Go 源码。
+    license_dir="$output_dir/licenses/xlsimport"
+    mkdir -p "$license_dir/source"
+    cp internal/xlsimport/LICENSE internal/xlsimport/LICENSE-APACHE internal/xlsimport/NOTICE "$license_dir/"
+    for source in internal/xlsimport/*.go; do
+        case "$source" in *_test.go) continue ;; esac
+        cp "$source" "$license_dir/source/"
+    done
     if [ "$target_os" = windows ]; then
         cat > "$output_dir/start.bat" <<'BAT'
 @echo off

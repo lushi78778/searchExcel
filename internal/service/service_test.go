@@ -159,17 +159,9 @@ func TestFailedRebuildPreservesIndex(t *testing.T) {
 	}
 }
 func TestConversionWithoutOutputKeepsOriginal(t *testing.T) {
-	if os.PathSeparator == '\\' {
-		t.Skip("shell fixture")
-	}
 	root := t.TempDir()
 	original := filepath.Join(root, "旧表.xls")
 	os.WriteFile(original, []byte("original"), 0644)
-	fake := filepath.Join(t.TempDir(), "soffice")
-	os.WriteFile(fake, []byte("#!/bin/sh\nexit 0\n"), 0755)
-	old := config.Conf.Paths.LibreofficePath
-	config.Conf.Paths.LibreofficePath = fake
-	t.Cleanup(func() { config.Conf.Paths.LibreofficePath = old })
 	fs := NewFileService(nil, sse.NewBroker())
 	if err := fs.convertXlsInDir(root); err == nil {
 		t.Fatal("missing output must fail")
@@ -226,5 +218,66 @@ func TestFailedImportIsolatedFromRebuild(t *testing.T) {
 	}
 	if err := fs.indexer.processAndIndexDirectory(root, true); err != nil {
 		t.Fatalf("failed import blocked rebuild: %v", err)
+	}
+}
+
+func TestClearIndexShrinksAndWipesDatabaseFile(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "data.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if err := initializeSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	ss := &SearcherService{db: db}
+
+	f := excelize.NewFile()
+	f.SetSheetRow("Sheet1", "A1", &[]string{"姓名", "备注"})
+	secret := "待彻底擦除的敏感特征编号_99887766"
+	padding := strings.Repeat("填充文本数据用于扩大数据库页占用_", 40)
+	for row := 2; row <= 600; row++ {
+		axis, _ := excelize.CoordinatesToCellName(1, row)
+		f.SetSheetRow("Sheet1", axis, &[]string{secret, padding})
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ss.IndexExcelFile(tx, "sample.xlsx", f); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	beforeStat, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if beforeStat.Size() < 200<<10 {
+		t.Fatalf("写入后 data.db 体积异常偏小：%d", beforeStat.Size())
+	}
+
+	if err := ss.ClearIndex(); err != nil {
+		t.Fatalf("ClearIndex 失败：%v", err)
+	}
+
+	afterStat, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterStat.Size() >= beforeStat.Size()/2 || afterStat.Size() > 128<<10 {
+		t.Fatalf("清空后 data.db 未收缩：before=%d after=%d", beforeStat.Size(), afterStat.Size())
+	}
+	rawBytes, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(rawBytes, []byte(secret)) {
+		t.Fatal("清空后 data.db 文件中仍残留旧数据字节")
 	}
 }

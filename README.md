@@ -1,6 +1,6 @@
 # 搜表
 
-当前版本：**v2.1.0** · [下载程序包与查看发布说明](https://github.com/lushi78778/searchExcel/releases/tag/v2.1.0)
+当前版本：**v2.2.0（内置纯 Go 转换）**。上一版本：**v2.1.0** · [查看历史发布](https://github.com/lushi78778/searchExcel/releases)
 
 本地 Excel 内容搜索工具。上传 ZIP 压缩包后，自动遍历文件夹和内嵌 ZIP，整理其中的 Excel。输入姓名、编号或订单号，即可查看对应的整行内容、文件路径，并下载来源文件。
 
@@ -8,7 +8,7 @@
 
 ## 快速启动
 
-推荐使用 Docker 版，已内置旧版 Excel 转换所需的 LibreOffice。
+支持 Docker 和原生程序包。旧版 Excel 使用内置纯 Go 转换，无需安装 LibreOffice 或 Microsoft Office。
 
 1. 安装并打开 Docker Desktop，等待引擎就绪。
 2. 下载项目，在项目目录启动：
@@ -74,11 +74,15 @@ Windows 用户直接运行 `start.bat` 即可，无需执行上面的 Shell 命�
 | 递归解压总量 | 不超过 2 GB，包含内嵌 ZIP 本身的解压体积 |
 | 默认解压协程 | 4，最多 8                                |
 | 默认读取协程 | 4，最多 8                                |
-| 默认转换实例 | 2，最多 4，每组最多转换 8 个 `.xls`      |
+| 默认转换协程 | 2，最多 4，每个协程逐个转换 `.xls`       |
 
 损坏、加密或含不安全路径的压缩包会报错。读取或转换失败的批次保存在 `files/.failed/`，不会阻塞其他批次的整理；修复原文件后重新压缩上传即可。清空资料库时也会清理失败批次。
 
 旧版 `.xls` 转换后仍保留原文件。只有转换结果可读取、索引事务提交成功后，资料才会进入搜索结果。
+
+内置转换目前支持 Excel 97–2003 常见的未加密 OLE/BIFF8 `.xls`。保留单元格位置、显示值及已支持的数值格式，生成供检索使用的值工作簿。公式使用文件中已有缓存，不重新计算；空缓存、未知数据记录或无法确定的格式会报错，原文件保留。早期 BIFF、加密、HTML/XML 伪装 `.xls` 等暂不支持，请在 Excel 中另存为 `.xlsx` 后上传。
+
+单个 `.xls` 不超过 64 MiB、256 个工作表、25 万个数据单元格；超过上限会明确提示。地区相关的内置格式缺少明确格式字符串时也会拒绝；默认内置时间格式使用 `AM/PM`，不会自动按本机 LibreOffice 的语言改成“上午/下午”。
 
 ## 运行和配置
 
@@ -94,7 +98,7 @@ docker compose up -d --build --wait   # 更新代码后构建并启动
 
 ### 配置文件
 
-`config.yaml` 设置服务端口、上传目录、数据库路径和 LibreOffice 路径。`SOFFICE_PATH` 环境变量可覆盖 LibreOffice 路径；本地路径无效时，程序会查找 PATH 和 macOS 标准安装位置。
+`config.yaml` 设置服务端口、上传目录和数据库路径。转换已内置，无需配置工具路径；旧配置中的 `libreoffice_path` 和 `SOFFICE_PATH` 不再使用。
 
 Docker 默认映射 `8080:8080`。若本机端口被占用，可将 `docker-compose.yml` 中左侧端口改为 `8081:8080`，再访问 `http://127.0.0.1:8081`。启动脚本自动打开的是默认地址，修改端口后请手动访问新地址。
 
@@ -112,10 +116,10 @@ EXTRACT_WORKERS=2 INDEX_WORKERS=2 CONVERT_WORKERS=1 docker compose up -d --wait
 
 ### 镜像和依赖源
 
-Compose 默认使用阿里云 Alpine 源和 Go 国内代理。可以覆盖构建源：
+Compose 默认使用 DaoCloud 公共镜像加速和 Go 国内代理。运行镜像不再下载 Office 或字体软件包。可切换到官方源：
 
 ```bash
-ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine \
+GO_IMAGE=golang:1.24.5-alpine RUNTIME_IMAGE=alpine:3.22 \
 GOPROXY=https://proxy.golang.org,direct \
 docker compose up -d --build --wait
 ```
@@ -141,11 +145,11 @@ rm -f data.db data.db-journal data.db-wal data.db-shm
 ./start.sh
 ```
 
-备份时同样先正常停止服务，再复制 `files/` 和 `data.db`。数据库会复用空闲页，因此清空表记录后文件大小不一定立即缩小。
+备份时同样先正常停止服务，再复制 `files/` 和 `data.db`。页面执行“清空全部数据”会删除上传文件并对 `data.db` 执行压缩重建，擦除空闲页残留并释放空间。
 
 ## 本地开发
 
-需要 Go **1.24.4 或以上版本**。只整理 `.xlsx` 不需要 LibreOffice；处理 `.xls` 时需要本机安装 LibreOffice。
+需要 Go **1.24.4 或以上版本**。`.xlsx` 读取及 `.xls` 转换都在 Go 程序内完成，不依赖 Office 运行时。
 
 ```bash
 go mod download
@@ -171,19 +175,21 @@ make bench
 ./build.sh darwin/arm64   # 只打包一个平台
 ```
 
-支持 Windows、macOS、Linux 的 amd64 和 arm64，输出位于 `build/`。每个压缩包仅包含程序、前端资源、默认配置、README 和启动脚本，不包含上传文件或数据库。
+支持 Windows、macOS、Linux 的 amd64 和 arm64，输出位于 `build/`。每个压缩包包含程序、前端资源、默认配置、使用说明、启动脚本及移植模块的许可与 Go 源码，不包含上传文件或数据库。
 
-**原生包内的启动脚本直接运行程序，不需要 Docker**。处理 `.xls` 时仍需本机安装 LibreOffice。项目根目录的 `start.*` 则用于启动 Docker，二者用途不同。
+**原生包内的启动脚本直接运行程序，不需要 Docker**。处理支持范围内的 `.xls` 也无需额外安装软件。项目根目录的 `start.*` 则用于启动 Docker，二者用途不同。
 
 ### 项目结构
 
 ```text
 api/v1/                接口请求与响应结构
+cmd/xlsverify/         纯 Go XLS 转换对照工具（开发用，不随程序包发布）
 internal/cmd/          服务启动、路由和正常停止
-internal/config/       配置加载与工具路径查找
+internal/config/       服务、文件目录和数据库配置
 internal/controller/   上传、搜索、状态和资料管理接口
 internal/service/      递归解压、批量转换、流式读取与索引
 internal/sse/          任务快照与实时进度广播
+internal/xlsimport/    纯 Go BIFF8 导入与值转换
 web/                   页面、样式和交互脚本
 config.yaml            默认配置
 start.*                Docker 一键启动入口
@@ -192,6 +198,12 @@ Makefile               开发、测试与运行命令
 Dockerfile             多阶段镜像构建
 docker-compose.yml    容器配置与数据挂载
 ```
+
+### 内置纯 Go XLS 转换
+
+XLS 移植保留在本仓库内部，不拆成独立项目。**正式整理流程直接使用纯 Go，不引入 C/C++ 源码、CGO、DLL 或 Office 运行时**；Docker 运行镜像也已移除 LibreOffice 和字体组件。复用已有纯 Go OLE 与 XLSX 依赖，并随原生包和镜像提供移植模块的许可声明及 Go 源码。
+
+详细支持范围、限制与对照命令见 [内部模块说明](internal/xlsimport/README.md)。开发验证可以用 LibreOffice 或 Excel 生成参考文件，但运行搜表和内置转换均不调用它们。
 
 ## 常见问题
 

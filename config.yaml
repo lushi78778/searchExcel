@@ -1,9 +1,7 @@
-# 默认配置；Docker 版已内置 LibreOffice。
+# 默认配置；表格转换使用程序内置的纯 Go 模块。
 server:
   port: "8080"
 paths:
   files_path: "./files"
-  # 本机路径无效时会自动查找，也可用 SOFFICE_PATH 环境变量覆盖。
-  libreoffice_path: "/usr/bin/soffice"
 database:
   path: "./data.db"

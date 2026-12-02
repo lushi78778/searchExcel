@@ -3,7 +3,6 @@ package config
 import (
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"gopkg.in/yaml.v3"
@@ -15,8 +14,7 @@ type Config struct {
 		Port string `yaml:"port"`
 	} `yaml:"server"`
 	Paths struct {
-		FilesPath       string `yaml:"files_path"`
-		LibreofficePath string `yaml:"libreoffice_path"`
+		FilesPath string `yaml:"files_path"`
 	} `yaml:"paths"`
 	Database struct {
 		Path string `yaml:"path"`
@@ -25,7 +23,7 @@ type Config struct {
 
 var Conf = &Config{}
 
-// Init 读取配置，并使用环境变量覆盖本机工具路径。
+// Init 读取服务、资料目录和数据库配置。
 func Init() {
 	// 读取项目根目录下的配置文件。
 	yamlFile, err := os.ReadFile("config.yaml")
@@ -36,19 +34,6 @@ func Init() {
 	err = yaml.Unmarshal(yamlFile, Conf)
 	if err != nil {
 		log.Fatalf("config.yaml 格式错误： %v", err)
-	}
-
-	// 环境变量优先；配置路径无效时再尝试自动查找 LibreOffice。
-	envPath := os.Getenv("SOFFICE_PATH")
-	if envPath != "" {
-		log.Printf("使用 SOFFICE_PATH 指定的 LibreOffice： %s", envPath)
-		Conf.Paths.LibreofficePath = envPath
-	} else if _, err := os.Stat(Conf.Paths.LibreofficePath); err != nil {
-		if path, lookupErr := exec.LookPath("soffice"); lookupErr == nil {
-			Conf.Paths.LibreofficePath = path
-		} else if _, statErr := os.Stat("/Applications/LibreOffice.app/Contents/MacOS/soffice"); statErr == nil {
-			Conf.Paths.LibreofficePath = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
-		}
 	}
 
 	if Conf.Server.Port == "" {

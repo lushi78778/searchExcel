@@ -6,7 +6,7 @@ run:
 
 build:
 	mkdir -p build
-	go build -o build/searchExcel .
+	CGO_ENABLED=0 go build -o build/searchExcel .
 
 test:
 	go test ./...
@@ -18,7 +18,7 @@ vet:
 	go vet ./...
 
 fmt:
-	gofmt -w main.go api internal
+	gofmt -w main.go api internal cmd
 
 check: test vet
 

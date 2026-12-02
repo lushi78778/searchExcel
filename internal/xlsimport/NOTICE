@@ -1,0 +1,37 @@
+Go XLS 导入与转换模块
+
+本目录移植参考 LibreOffice XLS 导入相关模块，固定参考版本：
+fe2b90ec4bb3d6adde67bcfe18adae350399380b
+
+https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/xistream.cxx
+https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/xicontent.cxx
+https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/read.cxx
+https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/xistyle.cxx
+
+参考文件的原始许可声明：
+
+This file is part of the LibreOffice project.
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+This file incorporates work covered by the following license notice:
+
+Licensed to the Apache Software Foundation (ASF) under one or more
+contributor license agreements. See the NOTICE file distributed
+with this work for additional information regarding copyright
+ownership. The ASF licenses this file to you under the Apache
+License, Version 2.0 (the "License"); you may not use this file
+except in compliance with the License. You may obtain a copy of
+the License at http://www.apache.org/licenses/LICENSE-2.0 .
+
+本目录的 Go 移植代码按 MPL-2.0 提供，原始 Apache 声明予以保留。
+MPL 完整文本见 LICENSE；Apache 完整文本见 LICENSE-APACHE。
+本模块不是 LibreOffice 官方发布，也未获得其背书。
+
+现有依赖 mscfb 和 excelize 保持各自的许可；本模块没有引入 C/C++、
+CGO、动态库或 Office 运行时。testdata 是合成测试数据，不含用户录入资料。
+
+本模块接入搜表的正式整理流程；程序包在 licenses/xlsimport/source 提供
+受 MPL 约束文件的 Go 源码。项目源码：https://github.com/lushi78778/searchExcel

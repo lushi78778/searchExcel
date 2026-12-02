@@ -146,7 +146,16 @@ func (s *SearcherService) ClearIndex() error {
 	if _, err = tx.Exec(clearSQL); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	// 重建并截断 data.db，彻底清除空闲页历史数据残留并立即释放磁盘占用；
+	// 原地重写不改变文件 inode，兼容 Docker 单文件挂载。
+	if _, err = s.db.Exec("VACUUM;"); err != nil {
+		return err
+	}
+	_, _ = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE);")
+	return nil
 }
 func (s *SearcherService) GetDB() *sql.DB {
 	return s.db

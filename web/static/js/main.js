@@ -110,7 +110,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!data.writable) hints.push(data.hint);
       if (!data.xls_available)
         hints.push(
-          "未检测到 LibreOffice：旧版 .xls 请先另存为 .xlsx，或使用内置转换环境的 Docker 版。",
+          "旧版表格转换暂不可用，请检查服务状态。",
         );
       $("environmentHint").hidden = hints.length === 0;
       $("environmentHint").textContent = hints.join(" ");

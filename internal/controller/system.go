@@ -89,8 +89,7 @@ func (ctl *SystemController) Status(c *gin.Context) {
 		probe.Close()
 		os.Remove(name)
 	}
-	_, loErr := os.Stat(config.Conf.Paths.LibreofficePath)
-	c.JSON(200, gin.H{"job": job, "indexed_files": files, "indexed_values": keys, "writable": writable, "hint": hint, "xls_available": loErr == nil})
+	c.JSON(200, gin.H{"job": job, "indexed_files": files, "indexed_values": keys, "writable": writable, "hint": hint, "xls_available": true})
 }
 func (ctl *SystemController) DownloadFile(c *gin.Context) {
 	path := c.Query("path")

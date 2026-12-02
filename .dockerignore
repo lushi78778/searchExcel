@@ -9,6 +9,7 @@
 /files/
 /data.db*
 /backups/
+/local-test/
 *.xlsx
 *.xls
 *.zip
