@@ -4,7 +4,7 @@
 
 ## 日常检查
 
-提交到 `master` 或创建 PR 时，`ci.yml` 在 Windows、macOS、Linux 运行无 CGO 测试、静态检查及原生构建；Linux 另外运行竞态检测和发布门禁单元测试。
+提交到 `master` 或创建 PR 时，`ci.yml` 在 Windows、macOS、Linux 运行无 CGO 测试、静态检查及原生构建；macOS 使用 `macos-15-intel`，Linux 另外运行竞态检测和发布门禁单元测试。
 
 ## 版本触发规则
 
