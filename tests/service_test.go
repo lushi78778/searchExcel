@@ -177,14 +177,14 @@ func TestIndexShortValuesDedupAndReplacement(t *testing.T) {
 	}
 }
 
-func TestFailedRebuildPreservesIndex(t *testing.T) {
+func TestAllUnreadableRebuildPreservesIndex(t *testing.T) {
 	ss := testSearcher(t)
 	_, _ = ss.GetDB().Exec("INSERT INTO records(identity_code,file_path,sheet_name,header_row_json,data_row_json) VALUES('原数据','old','Sheet1','[]','[]')")
 	root := t.TempDir()
 	_ = os.WriteFile(filepath.Join(root, "损坏.xlsx"), []byte("bad"), 0644)
 	is := service.NewIndexerService(ss, sse.NewBroker())
-	if err := is.IndexDirectory(root, true); err == nil {
-		t.Fatal("expected failure")
+	if err := is.IndexDirectory(root, true); err != nil {
+		t.Fatalf("不可读文件应跳过：%v", err)
 	}
 	_, n, err := ss.SearchByID("原数据")
 	if err != nil || n != 1 {
@@ -197,8 +197,8 @@ func TestConversionWithoutOutputKeepsOriginal(t *testing.T) {
 	original := filepath.Join(root, "旧表.xls")
 	_ = os.WriteFile(original, []byte("original"), 0644)
 	fs := service.NewFileService(nil, sse.NewBroker())
-	if err := fs.ConvertDirectory(root); err == nil {
-		t.Fatal("missing output must fail")
+	if err := fs.ConvertDirectory(root); err != nil {
+		t.Fatalf("解析失败应跳过：%v", err)
 	}
 	if data, err := os.ReadFile(original); err != nil || string(data) != "original" {
 		t.Fatal("original lost")
@@ -238,7 +238,7 @@ func TestArchiveBudget(t *testing.T) {
 	}
 }
 
-func TestFailedImportIsolatedFromRebuild(t *testing.T) {
+func TestUnreadableFileIsPreservedForRetry(t *testing.T) {
 	ss := testSearcher(t)
 	root := t.TempDir()
 	bad := filepath.Join(root, "导入-坏包")
@@ -251,8 +251,11 @@ func TestFailedImportIsolatedFromRebuild(t *testing.T) {
 	is := service.NewIndexerService(ss, broker)
 	fs := service.NewFileService(is, broker)
 	fs.ProcessDirectory(bad, false)
-	if _, err := os.Stat(filepath.Join(root, ".failed", "导入-坏包", "broken.xlsx")); err != nil {
+	if _, err := os.Stat(filepath.Join(bad, "broken.xlsx")); err != nil {
 		t.Fatal(err)
+	}
+	if job := broker.Snapshot(); job.Step != "finished" || job.Level != "warning" {
+		t.Fatalf("解析失败应警告完成：%+v", job)
 	}
 	if err := is.IndexDirectory(root, true); err != nil {
 		t.Fatalf("failed import blocked rebuild: %v", err)

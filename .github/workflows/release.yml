@@ -8,9 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '已存在的主/次版本标签，例如 v2.3.0（补丁版本不发布）'
+        description: '已存在的版本标签，例如 v2.6.0；补丁版本须同时启用手动补丁发布'
         required: true
         type: string
+      allow_patch:
+        description: '手动发布补丁版本（自动标签触发仍跳过补丁版本）'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -33,11 +38,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: 只发布主/次版本升级
+      - name: 检查版本升级与手动补丁发布
         id: gate
         env:
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-        run: python3 scripts/release.py check "$RELEASE_TAG"
+          MANUAL_PATCH: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_patch || false }}
+        run: |
+          args=()
+          if [ "$MANUAL_PATCH" = true ]; then args+=(--allow-patch); fi
+          python3 scripts/release.py check "$RELEASE_TAG" "${args[@]}"
       - name: 校验发布门禁
         run: python3 -m unittest discover -s tests -p 'test_release.py'
 

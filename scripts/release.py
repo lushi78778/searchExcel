@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""发布辅助：只允许主/次版本升级，校验原生附件并从目标标签生成发布说明。"""
+"""发布辅助：主/次版本自动发布，补丁版本仅显式手动发布，校验原生附件并从目标标签生成发布说明。"""
 
 import argparse
 import hashlib
@@ -21,16 +21,16 @@ def version(tag):
     return tuple(int(part) for part in match.groups())
 
 
-def decision(tag, existing_tags):
+def decision(tag, existing_tags, allow_patch=False):
     current = version(tag)
     previous = []
     for candidate in existing_tags:
         if candidate != tag and VERSION.fullmatch(candidate):
             previous.append((version(candidate), candidate))
     previous_version, previous_tag = max(previous, default=((-1, -1, -1), ""))
-    allowed = current[2] == 0 and current[:2] > previous_version[:2]
+    allowed = current > previous_version and ((current[2] == 0 and current[:2] > previous_version[:2]) or (allow_patch and current[2] > 0))
     if current[2] != 0:
-        reason = "补丁版本不自动发布"
+        reason = "手动补丁发布，允许构建与发布" if allowed else "补丁版本不自动发布"
     elif not allowed:
         reason = "主/次版本未增长，跳过重复或倒退版本"
     else:
@@ -42,10 +42,10 @@ def git(*args):
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def check(tag):
+def check(tag, allow_patch=False):
     version(tag)
     commit = git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
-    result = decision(tag, git("tag", "--list").splitlines())
+    result = decision(tag, git("tag", "--list").splitlines(), allow_patch=allow_patch)
     result["commit"] = commit
     output = os.getenv("GITHUB_OUTPUT")
     if output:
@@ -119,6 +119,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     check_parser = commands.add_parser("check")
     check_parser.add_argument("tag")
+    check_parser.add_argument("--allow-patch", action="store_true", help="仅在手动发布时允许递增的补丁版本")
     verify_parser = commands.add_parser("verify")
     verify_parser.add_argument("directory")
     notes_parser = commands.add_parser("notes")
@@ -127,7 +128,7 @@ def main():
     notes_parser.add_argument("--output", required=True)
     args = parser.parse_args()
     if args.command == "check":
-        check(args.tag)
+        check(args.tag, allow_patch=args.allow_patch)
     elif args.command == "verify":
         verify(args.directory)
     else:

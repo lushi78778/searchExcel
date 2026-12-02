@@ -80,7 +80,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 	}
 
 	started := time.Now()
-	tx, err := s.searcher.db.Begin()
+	tx, err := s.searcher.db.BeginTx(s.ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,8 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 				}
 				f, openErr := excelize.OpenFile(path, excelize.Options{UnzipXMLSizeLimit: 8 << 20, UnzipSizeLimit: MaxExpandedBytes})
 				if openErr != nil {
-					if fileUnavailable(openErr) {
+					openErr = classifyInputError(openErr)
+					if skipFileError(openErr) {
 						if emit(indexBatch{path: path, done: true, skipped: true, err: openErr}) != nil {
 							return
 						}
@@ -126,7 +127,8 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 				}
 				_, readErr := readWorkbook(ctx, path, f, emit)
 				_ = f.Close()
-				skipped := readErr != nil && fileUnavailable(readErr)
+				readErr = classifyInputError(readErr)
+				skipped := readErr != nil && skipFileError(readErr)
 				if err := emit(indexBatch{path: path, done: true, skipped: skipped, err: readErr}); err != nil {
 					return
 				}
@@ -170,7 +172,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 			skippedFiles[batch.path] = true
 			skipped++
 			completed++
-			warnUnavailable(s.broker, batch.path, batch.err)
+			warnFileSkipped(s.broker, batch.path, batch.err)
 			continue
 		}
 		if batch.err != nil {
@@ -220,20 +222,31 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 			totalRows -= fileRows[path]
 			skippedFiles[path] = true
 			skipped++
-			warnUnavailable(s.broker, path, statErr)
+			warnFileSkipped(s.broker, path, statErr)
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	successful := len(paths) - len(skippedFiles)
+	if successful == 0 && skipped > 0 {
+		// 没有任何文件成功时不提交清空或删除，避免空结果覆盖原有索引。
+		if err = tx.Rollback(); err != nil {
+			return err
+		}
+	} else if err = tx.Commit(); err != nil {
 		return fmt.Errorf("保存搜索数据失败：%w", err)
 	}
 	elapsed := time.Since(started).Seconds()
-	successful := len(paths) - len(skippedFiles)
 	log.Printf("索引完成：workers=%d files=%d skipped=%d rows=%d elapsed=%.3fs", workers, successful, skipped, totalRows, elapsed)
 	level := ""
 	message := fmt.Sprintf("处理完成：%d 个文件、%d 行数据，索引用时 %.1f 秒，现在可以搜索了", successful, totalRows, elapsed)
 	if skipped > 0 {
 		level = "warning"
-		message = fmt.Sprintf("处理完成：成功 %d 个文件、%d 行数据，跳过 %d 个无法访问的文件，请查看处理记录", successful, totalRows, skipped)
+		message = fmt.Sprintf("处理完成：成功 %d 个文件、%d 行数据，跳过 %d 个文件，请查看处理记录", successful, totalRows, skipped)
+		if successful == 0 {
+			message += "；已有索引保持不变"
+		}
 	}
 	s.broker.Notify(sse.ProgressUpdate{
 		Step:      "finished",

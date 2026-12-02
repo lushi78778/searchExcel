@@ -1,6 +1,6 @@
 # 搜表（searchExcel）
 
-> 当前版本：**v2.6.0**（原生启动 · 自动选择端口 · 内置纯 Go XLS 转换）
+> 当前版本：**v2.6.1**（原生启动 · 自动选择端口 · 内置纯 Go XLS 转换）
 >
 > 项目仓库：[https://github.com/lushi78778/searchExcel](https://github.com/lushi78778/searchExcel) · [发布说明](docs/RELEASE_NOTES.md) · [XLS 模块说明](docs/xlsimport.md)
 
@@ -91,7 +91,7 @@ make run          # 等价于 go run ./cmd/server
 - 仅接收 `.zip` 压缩包（不直接接收单个 Excel、RAR 或 7z）。
 - 自动识别 `.xlsx` 与 `.xls`（扩展名不区分大小写），自动跳过 `__MACOSX`、`._*` 资源文件、`~$*` Excel 锁文件及其他非表格文件。
 - 重复上传同一压缩包会作为独立批次保存，不会覆盖旧资料；后台有任务运行时会阻止并发上传、重建或清空。
-- 文件被移动、删除、隔离、拒绝访问或占用时，记录该文件路径和系统原因后跳过，继续整理其余文件；完成时显示成功和跳过数量。程序不据此判断文件是否有病毒，也不会执行 Excel 宏。
+- 单个文件无法解析、转换不支持，或被移动、删除、隔离、拒绝访问、占用时，记录该文件路径和系统原因后跳过，继续整理其余文件；完成时显示成功和跳过数量。程序不据此判断文件是否有病毒，也不会执行 Excel 宏。
 
 ### 3. 批量搜索与导出
 
@@ -106,7 +106,7 @@ make run          # 等价于 go run ./cmd/server
 
 展开页面底部的“资料管理与处理记录”：
 
-- **重新整理**：扫描 `files/` 下全部有效表格重建索引；若整理中途失败或取消，事务自动回滚并保留原有索引。
+- **重新整理**：扫描 `files/` 下全部有效表格重建索引；单个文件失败时跳过并继续；若没有任何文件成功，或遇到系统错误、任务取消，则保留原有索引。
 - **清空全部数据**：删除 `files/` 下所有上传文件及失败批次，清空索引表并执行 `VACUUM` 压缩重建 `data.db`。操作需二次确认且**无法撤销**。
 
 ---
@@ -300,7 +300,7 @@ make fmt           # 统一格式化 cmd/ internal/ web/ tests/
 
 ### XLS 转换对照验证（开发用）
 
-维护者的持续集成与自动发布规则见 [构建与发布说明](https://github.com/lushi78778/searchExcel/blob/master/.github/CI_RELEASE.md)。仅主/次版本升级自动发布，补丁版本不发布。
+维护者的持续集成与自动发布规则见 [构建与发布说明](https://github.com/lushi78778/searchExcel/blob/master/.github/CI_RELEASE.md)。仅主/次版本升级自动发布，补丁版本不自动发布。
 
 可使用独立的 `cmd/xlsverify` CLI 将内置 Go 转换结果与 LibreOffice/Excel 生成的参考 `.xlsx` 逐表逐格比对（仅输出差异位置 JSON，不泄露单元格内容）：
 

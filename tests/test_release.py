@@ -13,9 +13,18 @@ class ReleasePolicyTest(unittest.TestCase):
         for tag in ("v2.3.0", "v3.0.0"):
             self.assertEqual(release.decision(tag, ["v2.2.0", tag])["should_release"], "true")
 
-    def test_patch_never_publishes(self):
+    def test_patch_never_publishes_automatically(self):
         for tag in ("v2.3.1", "v2.3.9", "2.4.1"):
             self.assertEqual(release.decision(tag, ["v2.2.0"])["should_release"], "false")
+
+    def test_patch_requires_explicit_manual_option(self):
+        tags = ["v2.6.0", "v2.6.1"]
+        self.assertEqual(release.decision("v2.6.1", tags)["should_release"], "false")
+        self.assertEqual(release.decision("v2.6.1", tags, allow_patch=True)["should_release"], "true")
+
+    def test_manual_patch_cannot_bypass_version_order(self):
+        for tag, tags in (("v2.6.1", ["v2.7.0"]), ("v2.6.1", ["2.6.1"]), ("v2.6.1", ["v2.6.2"])):
+            self.assertEqual(release.decision(tag, tags, allow_patch=True)["should_release"], "false")
 
     def test_repeat_and_downgrade_do_not_publish(self):
         for tag, tags in (("v2.3.0", ["v2.3.1"]), ("v2.3.0", ["v2.4.0"]), ("v2.3.0", ["2.3.0"])):

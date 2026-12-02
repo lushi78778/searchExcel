@@ -15,7 +15,7 @@ import (
 	"searchExcel/internal/xlsimport"
 )
 
-// ConvertDirectory 对尚未转换的 .xls 使用内置纯 Go 转换，文件不可用时跳过并继续。
+// ConvertDirectory 对尚未转换的 .xls 使用内置纯 Go 转换，单个文件不可用或无法解析时跳过并继续。
 func (s *FileService) ConvertDirectory(dir string) error {
 	_, _, err := s.convertDirectory(dir, nil)
 	return err
@@ -78,7 +78,7 @@ func (s *FileService) convertDirectory(dir string, known []string) ([]string, in
 				case <-ctx.Done():
 					return
 				}
-				if err != nil && !fileUnavailable(err) {
+				if err != nil && !skipFileError(err) {
 					return
 				}
 			}
@@ -104,9 +104,9 @@ func (s *FileService) convertDirectory(dir string, known []string) ([]string, in
 			continue
 		}
 		if result.err != nil {
-			if fileUnavailable(result.err) {
+			if skipFileError(result.err) {
 				skipped++
-				warnUnavailable(s.broker, result.path, result.err)
+				warnFileSkipped(s.broker, result.path, result.err)
 			} else {
 				firstErr = result.err
 				cancel()
@@ -140,7 +140,7 @@ func (s *FileService) convertGoFile(ctx context.Context, path string) (string, e
 	}
 	book, err := xlsimport.ReadFile(ctx, path)
 	if err != nil {
-		return "", goConversionError(path, err)
+		return "", goConversionError(path, classifyInputError(err))
 	}
 	final := strings.TrimSuffix(path, filepath.Ext(path)) + ".xlsx"
 	if _, err := os.Stat(final); err == nil {

@@ -131,7 +131,7 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 		go func(f *zip.File, target, ext string) {
 			err := extractEntry(f, target)
 			if (ext == ".xls" || ext == ".xlsx") && fileUnavailable(err) {
-				warnUnavailable(budget.broker, target, err)
+				warnFileSkipped(budget.broker, target, err)
 				// 清理未完成的输出；路径仍留在解压清单，由后续阶段说明跳过原因。
 				os.Remove(target)
 				err = nil
