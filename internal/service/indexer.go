@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -35,24 +36,46 @@ func (s *IndexerService) SetContext(ctx context.Context) {
 
 // IndexDirectory 并发流式读取目录下的 .xlsx 文件并在单个数据库事务中写入索引。
 func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
+	return s.indexDirectory(dir, rebuild, nil, 0)
+}
+
+func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string, priorSkipped int) error {
 	dir = canonicalIndexPath(dir)
 	var paths []string
+	seen := map[string]bool{}
+	add := func(path string) {
+		if !strings.EqualFold(filepath.Ext(path), ".xlsx") {
+			return
+		}
+		path = canonicalIndexPath(path)
+		if !seen[path] {
+			seen[path] = true
+			paths = append(paths, path)
+		}
+	}
+	for _, path := range known {
+		add(path)
+	}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if path != dir && (d == nil || !d.IsDir()) && fileUnavailable(err) && strings.EqualFold(filepath.Ext(path), ".xlsx") {
+				add(path)
+				return nil
+			}
 			return err
 		}
 		if d.IsDir() && (d.Name() == "__MACOSX" || strings.HasPrefix(d.Name(), ".")) && path != dir {
 			return filepath.SkipDir
 		}
 		if !d.IsDir() && !strings.HasPrefix(d.Name(), "~$") && !strings.HasPrefix(d.Name(), "._") && strings.EqualFold(filepath.Ext(path), ".xlsx") {
-			paths = append(paths, path)
+			add(path)
 		}
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("无法读取文件目录，请检查目录权限：%w", err)
 	}
-	if len(paths) == 0 && !rebuild {
+	if len(paths) == 0 && !rebuild && priorSkipped == 0 {
 		return fmt.Errorf("没有找到可读取的 Excel 文件，请上传包含 Excel 的 ZIP")
 	}
 
@@ -92,15 +115,22 @@ func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
 				}
 				f, openErr := excelize.OpenFile(path, excelize.Options{UnzipXMLSizeLimit: 8 << 20, UnzipSizeLimit: MaxExpandedBytes})
 				if openErr != nil {
+					if fileUnavailable(openErr) {
+						if emit(indexBatch{path: path, done: true, skipped: true, err: openErr}) != nil {
+							return
+						}
+						continue
+					}
 					_ = emit(indexBatch{path: path, err: fmt.Errorf("无法读取「%s」，请确认文件没有损坏或设置密码；已有索引保持不变", filepath.Base(path))})
 					return
 				}
 				_, readErr := readWorkbook(ctx, path, f, emit)
 				_ = f.Close()
-				if err := emit(indexBatch{path: path, done: true, err: readErr}); err != nil {
+				skipped := readErr != nil && fileUnavailable(readErr)
+				if err := emit(indexBatch{path: path, done: true, skipped: skipped, err: readErr}); err != nil {
 					return
 				}
-				if readErr != nil {
+				if readErr != nil && !skipped {
 					return
 				}
 			}
@@ -120,11 +150,27 @@ func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
 
 	writer := newIndexWriter(tx)
 	defer writer.close()
-	totalRows, completed := 0, 0
+	totalRows, completed, skipped := 0, 0, priorSkipped
+	fileRows := map[string]int{}
+	skippedFiles := map[string]bool{}
 	var firstErr error
 	lastProgress := time.Time{}
 	for batch := range batches {
 		if firstErr != nil {
+			continue
+		}
+		if batch.skipped {
+			if err = writer.discardFile(batch.path); err != nil {
+				firstErr = err
+				cancel()
+				continue
+			}
+			totalRows -= fileRows[batch.path]
+			delete(fileRows, batch.path)
+			skippedFiles[batch.path] = true
+			skipped++
+			completed++
+			warnUnavailable(s.broker, batch.path, batch.err)
 			continue
 		}
 		if batch.err != nil {
@@ -138,6 +184,7 @@ func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
 			continue
 		}
 		totalRows += len(batch.rows)
+		fileRows[batch.path] += len(batch.rows)
 		if batch.done {
 			completed++
 		}
@@ -147,7 +194,7 @@ func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
 				Filename:  filepath.Base(batch.path),
 				Processed: completed,
 				Total:     len(paths),
-				Message:   fmt.Sprintf("并行整理（%d 协程）：已完成 %d / %d 个文件，已整理 %d 行，耗时 %.1f 秒", workers, completed, len(paths), totalRows, time.Since(started).Seconds()),
+				Message:   fmt.Sprintf("并行整理（%d 协程）：已检查 %d / %d 个文件，已整理 %d 行，跳过 %d 个，耗时 %.1f 秒", workers, completed, len(paths), totalRows, skipped, time.Since(started).Seconds()),
 			})
 			lastProgress = time.Now()
 		}
@@ -158,16 +205,42 @@ func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
 	if err = ctx.Err(); err != nil {
 		return err
 	}
+	// 提交前再次确认来源存在，避免外部删除发生在读取完成之后。
+	for _, path := range paths {
+		if skippedFiles[path] {
+			continue
+		}
+		if _, statErr := os.Stat(path); statErr != nil {
+			if !fileUnavailable(statErr) {
+				return statErr
+			}
+			if err = writer.discardFile(path); err != nil {
+				return err
+			}
+			totalRows -= fileRows[path]
+			skippedFiles[path] = true
+			skipped++
+			warnUnavailable(s.broker, path, statErr)
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("保存搜索数据失败：%w", err)
 	}
 	elapsed := time.Since(started).Seconds()
-	log.Printf("索引完成：workers=%d files=%d rows=%d elapsed=%.3fs", workers, len(paths), totalRows, elapsed)
+	successful := len(paths) - len(skippedFiles)
+	log.Printf("索引完成：workers=%d files=%d skipped=%d rows=%d elapsed=%.3fs", workers, successful, skipped, totalRows, elapsed)
+	level := ""
+	message := fmt.Sprintf("处理完成：%d 个文件、%d 行数据，索引用时 %.1f 秒，现在可以搜索了", successful, totalRows, elapsed)
+	if skipped > 0 {
+		level = "warning"
+		message = fmt.Sprintf("处理完成：成功 %d 个文件、%d 行数据，跳过 %d 个无法访问的文件，请查看处理记录", successful, totalRows, skipped)
+	}
 	s.broker.Notify(sse.ProgressUpdate{
 		Step:      "finished",
 		Processed: len(paths),
 		Total:     len(paths),
-		Message:   fmt.Sprintf("处理完成：%d 个文件、%d 行数据，索引用时 %.1f 秒，现在可以搜索了", len(paths), totalRows, elapsed),
+		Message:   message,
+		Level:     level,
 	})
 	return nil
 }

@@ -1,17 +1,20 @@
 @echo off
+setlocal DisableDelayedExpansion
 chcp 65001 >nul
-cd /d "%~dp0.."
-if exist searchExcel.exe (
-  searchExcel.exe
-  if errorlevel 1 pause
-  exit /b
-)
-if exist build\searchExcel.exe (
-  build\searchExcel.exe
-  if errorlevel 1 pause
-  exit /b
-)
-echo 未找到搜表程序。请下载 Windows 原生程序包，解压后运行包内的 start.bat。
-echo 源码开发者可先编译 cmd/server，再运行本脚本。
+cd /d "%~dp0"
+if exist "searchExcel.exe" goto run
+if exist "..\go.mod" if exist "..\cmd\server\main.go" cd /d "%~dp0.."
+if exist "searchExcel.exe" goto run
+if exist "build\searchExcel.exe" goto run_build
+echo searchExcel.exe was not found. Extract the complete Windows ZIP package first.
 pause
 exit /b 1
+:run
+".\searchExcel.exe"
+goto finished
+:run_build
+".\build\searchExcel.exe"
+:finished
+set "app_exit=%errorlevel%"
+if not "%app_exit%"=="0" pause
+exit /b %app_exit%

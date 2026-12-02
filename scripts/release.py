@@ -82,6 +82,10 @@ def verify(directory):
             required = (binary, launcher, "README.md", "docs/RELEASE_NOTES.md", "docs/xlsimport.md", "licenses/xlsimport/LICENSE", "licenses/xlsimport/LICENSE-APACHE", "licenses/xlsimport/NOTICE")
             if any(prefix + item not in names for item in required):
                 raise ValueError(f"程序包缺少必需文件：{name}")
+            if "windows" in name:
+                launcher_data = archive.read(prefix + launcher)
+                if not launcher_data.isascii() or not launcher_data.endswith(b"\r\n") or b"\n" in launcher_data.replace(b"\r\n", b"") or b"\r" in launcher_data.replace(b"\r\n", b""):
+                    raise ValueError(f"Windows 启动器必须使用 ASCII 和 CRLF：{name}")
             if not any(item.startswith(prefix + "licenses/xlsimport/source/") and item.endswith(".go") for item in names):
                 raise ValueError(f"程序包缺少移植模块源码：{name}")
         sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {name}")

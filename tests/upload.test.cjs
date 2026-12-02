@@ -74,3 +74,14 @@ test("上传连接中断后不自动重试", async () => {
   assert.equal(p.posts, 1);
   assert.equal(p.get("zipFileInput").value, "");
 });
+
+test("有文件跳过时显示警告完成，并恢复操作按钮", async () => {
+  const p = page();
+  await tick();
+  const message = "处理完成：成功 2 个文件，跳过 1 个无法访问的文件";
+  p.stream.onmessage({ data: JSON.stringify({ step: "finished", running: false, level: "warning", updated: 1, message }) });
+  assert.equal(p.get("uploadStatus").className, "status warning");
+  assert.equal(p.get("uploadStatus").textContent, message);
+  assert.equal(p.get("searchButton").disabled, false);
+  assert.equal(p.get("rebuildButton").disabled, false);
+});

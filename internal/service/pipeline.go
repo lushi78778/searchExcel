@@ -48,6 +48,7 @@ type indexBatch struct {
 	path, sheet, header string
 	rows                []indexRow
 	done                bool
+	skipped             bool
 	err                 error
 }
 
@@ -178,6 +179,23 @@ func (w *indexWriter) beginFile(path string) error {
 		}
 	}
 	w.files[path] = true
+	return nil
+}
+
+// 文件在读取中途失去访问权限时，撤掉该文件的部分写入，其余文件继续。
+func (w *indexWriter) discardFile(path string) error {
+	path = canonicalIndexPath(path)
+	if err := w.beginFile(path); err != nil {
+		return err
+	}
+	if err := deleteIndexedPath(w.tx, path); err != nil {
+		return err
+	}
+	for key := range w.sheets {
+		if strings.HasPrefix(key, path+"\x00") {
+			delete(w.sheets, key)
+		}
+	}
 	return nil
 }
 func (w *indexWriter) write(batch indexBatch) error {

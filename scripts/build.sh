@@ -55,14 +55,8 @@ for target in "${TARGETS[@]}"; do
     cp third_party/xlsimport/LICENSE third_party/xlsimport/LICENSE-APACHE third_party/xlsimport/NOTICE "$license_dir/"
     cp internal/xlsimport/*.go "$license_dir/source/"
     if [ "$target_os" = windows ]; then
-        cat > "$output_dir/start.bat" <<'BAT'
-@echo off
-chcp 65001 >nul
-cd /d "%~dp0"
-echo 正在启动搜表，请保留程序窗口。
-searchExcel.exe
-if errorlevel 1 pause
-BAT
+        # 与源码启动器共用 ASCII 内容；显式生成 CRLF，避免 cmd 错误拆分 UTF-8 行。
+        awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' scripts/start.bat > "$output_dir/start.bat"
     else
         launcher="start.sh"
         [ "$target_os" != darwin ] || launcher="start.command"

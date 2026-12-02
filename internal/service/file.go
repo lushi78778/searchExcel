@@ -52,7 +52,7 @@ func (s *FileService) SetContext(ctx context.Context) {
 	s.ctx = ctx
 }
 
-func (s *FileService) startJob(dir string, rebuild bool) error {
+func (s *FileService) startJob(dir string, rebuild bool, known ...string) error {
 	jobsMu.Lock()
 	defer jobsMu.Unlock()
 	if jobsStopping || s.ctx.Err() != nil {
@@ -61,7 +61,7 @@ func (s *FileService) startJob(dir string, rebuild bool) error {
 	activeJobs.Add(1)
 	go func() {
 		defer activeJobs.Done()
-		s.ProcessDirectory(dir, rebuild)
+		s.ProcessDirectory(dir, rebuild, known...)
 	}()
 	return nil
 }
@@ -90,7 +90,11 @@ func (s *FileService) RebuildIndex() error {
 	if !s.broker.TryStart("正在重新整理已上传文件，请稍候…") {
 		return ErrBusy
 	}
-	return s.startJob(config.Conf.Paths.FilesPath, true)
+	if err := s.startJob(config.Conf.Paths.FilesPath, true); err != nil {
+		s.fail(err)
+		return err
+	}
+	return nil
 }
 
 // SaveAndUnzip 接收 ZIP，递归提取 Excel 后启动后台整理任务。
@@ -151,18 +155,19 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 		Step:    "extracting",
 		Message: fmt.Sprintf("正在递归解压（%d 协程），请稍候…", workerCount("EXTRACT_WORKERS", 4, 8)),
 	})
-	if err = ExtractExcel(saved, dest, s.broker); err != nil {
+	paths, err := extractExcelPaths(saved, dest, s.broker)
+	if err != nil {
 		return err
 	}
 	os.Remove(saved)
-	return s.startJob(dest, false)
+	return s.startJob(dest, false, paths...)
 }
 
 // ProcessDirectory 依次执行旧版 XLS 转换与目录流式索引，失败时将新批次隔离到 .failed。
-func (s *FileService) ProcessDirectory(dir string, rebuild bool) {
-	err := s.ConvertDirectory(dir)
+func (s *FileService) ProcessDirectory(dir string, rebuild bool, known ...string) {
+	outputs, skipped, err := s.convertDirectory(dir, known)
 	if err == nil && s.indexer != nil {
-		err = s.indexer.IndexDirectory(dir, rebuild)
+		err = s.indexer.indexDirectory(dir, rebuild, append(known, outputs...), skipped)
 	}
 	if err != nil {
 		if !rebuild && !errors.Is(err, context.Canceled) {

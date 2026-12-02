@@ -85,11 +85,11 @@ document.addEventListener("DOMContentLoaded", () => {
         job.step === "error"
           ? "error"
           : job.step === "finished"
-            ? "success"
+            ? job.level === "warning" ? "warning" : "success"
             : "",
       );
       if (job.message && job.message !== lastMessage) {
-        log(job.message, job.step === "error" ? "error" : "");
+        log(job.message, job.step === "error" ? "error" : job.level === "warning" ? "warning" : "");
         lastMessage = job.message;
       }
     }

@@ -29,20 +29,27 @@ type ArchiveBudget struct {
 	Excel    int
 	Skipped  int
 	Archives int
+	paths    []string
+	broker   *sse.Broker
 }
 
 func ExtractExcel(path, dest string, broker *sse.Broker) error {
-	budget := &ArchiveBudget{}
+	_, err := extractExcelPaths(path, dest, broker)
+	return err
+}
+
+func extractExcelPaths(path, dest string, broker *sse.Broker) ([]string, error) {
+	budget := &ArchiveBudget{broker: broker}
 	if err := ExtractArchive(path, dest, budget, 0); err != nil {
-		return err
+		return nil, err
 	}
 	if budget.Excel == 0 {
-		return errors.New("压缩包及其子文件夹、内嵌 ZIP 中没有 Excel 文件，请确认包含 .xlsx 或 .xls")
+		return nil, errors.New("压缩包及其子文件夹、内嵌 ZIP 中没有 Excel 文件，请确认包含 .xlsx 或 .xls")
 	}
 	if broker != nil {
 		broker.Log("info", fmt.Sprintf("已递归检查 %d 个压缩包，找到 %d 个 Excel，跳过 %d 个其他文件", budget.Archives, budget.Excel, budget.Skipped))
 	}
-	return nil
+	return budget.paths, nil
 }
 
 func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
@@ -121,7 +128,16 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 			}
 		}
 		pending++
-		go func(f *zip.File, target string) { results <- extractEntry(f, target) }(f, target)
+		go func(f *zip.File, target, ext string) {
+			err := extractEntry(f, target)
+			if (ext == ".xls" || ext == ".xlsx") && fileUnavailable(err) {
+				warnUnavailable(budget.broker, target, err)
+				// 清理未完成的输出；路径仍留在解压清单，由后续阶段说明跳过原因。
+				os.Remove(target)
+				err = nil
+			}
+			results <- err
+		}(f, target, ext)
 		if ext == ".zip" {
 			if err = drain(); err != nil {
 				return err
@@ -138,6 +154,7 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 			}
 		} else {
 			budget.Excel++
+			budget.paths = append(budget.paths, target)
 		}
 	}
 	return drain()
@@ -155,7 +172,10 @@ func extractEntry(f *zip.File, target string) error {
 	}
 	n, copyErr := io.CopyBuffer(dst, io.LimitReader(src, int64(f.UncompressedSize64)+1), make([]byte, 256<<10))
 	closeErr := dst.Close()
-	if copyErr != nil || n != int64(f.UncompressedSize64) {
+	if copyErr != nil {
+		return fmt.Errorf("解压文件失败：%w", copyErr)
+	}
+	if n != int64(f.UncompressedSize64) {
 		return errors.New("解压失败，压缩包损坏或文件长度异常，请重新压缩后上传")
 	}
 	if closeErr != nil {
