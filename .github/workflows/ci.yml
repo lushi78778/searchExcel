@@ -40,3 +40,6 @@ jobs:
         run: |
           go test -race ./tests/...
           python3 -m unittest discover -s tests -p 'test_release.py'
+      - name: 网页上传防重复测试
+        if: runner.os == 'Linux'
+        run: node --test tests/upload.test.cjs

@@ -138,7 +138,7 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 	if err != nil {
 		return fmt.Errorf("无法保存文件，请检查磁盘空间和目录权限：%w", err)
 	}
-	_, copyErr := io.Copy(out, io.LimitReader(input, MaxUploadBytes+1))
+	copied, copyErr := io.Copy(out, io.LimitReader(input, MaxUploadBytes+1))
 	closeErr := out.Close()
 	if copyErr != nil {
 		return fmt.Errorf("文件保存失败：%w", copyErr)
@@ -146,6 +146,7 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 	if closeErr != nil {
 		return closeErr
 	}
+	log.Printf("接收导入：批次=%q 文件=%q 字节=%d", filepath.Base(dest), name, copied)
 	s.broker.Notify(sse.ProgressUpdate{
 		Step:    "extracting",
 		Message: fmt.Sprintf("正在递归解压（%d 协程），请稍候…", workerCount("EXTRACT_WORKERS", 4, 8)),
@@ -173,5 +174,8 @@ func (s *FileService) ProcessDirectory(dir string, rebuild bool) {
 			}
 		}
 		s.fail(err)
+		log.Printf("导入失败：批次=%q 重建=%t 错误=%v", filepath.Base(dir), rebuild, err)
+		return
 	}
+	log.Printf("导入完成：批次=%q 重建=%t", filepath.Base(dir), rebuild)
 }

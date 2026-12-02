@@ -35,6 +35,7 @@ func (s *IndexerService) SetContext(ctx context.Context) {
 
 // IndexDirectory 并发流式读取目录下的 .xlsx 文件并在单个数据库事务中写入索引。
 func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
+	dir = canonicalIndexPath(dir)
 	var paths []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

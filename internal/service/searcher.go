@@ -85,6 +85,7 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 
 	resultsByQuery := make(map[string][]SearchResult)
 	var totalHits uint64
+	canonicalPaths := map[string]string{}
 
 	for _, identityCode := range queries {
 		rows, err := stmt.Query(identityCode, identityCode)
@@ -101,11 +102,6 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 				rows.Close()
 				return nil, 0, err
 			}
-			keyJSON, _ := json.Marshal([]string{filePath, sheetName, dataRowJSON})
-			resultKey := string(keyJSON)
-			if foundResults[resultKey] {
-				continue
-			}
 			var header, dataRow []string
 			_ = json.Unmarshal([]byte(headerJSON), &header)
 			_ = json.Unmarshal([]byte(dataRowJSON), &dataRow)
@@ -114,6 +110,17 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 			}
 			if dataRow == nil {
 				dataRow = []string{}
+			}
+			canonical, ok := canonicalPaths[filePath]
+			if !ok {
+				canonical = canonicalIndexPath(filePath)
+				canonicalPaths[filePath] = canonical
+			}
+			filePath = canonical
+			keyJSON, _ := json.Marshal([]any{filePath, sheetName, dataRow})
+			resultKey := string(keyJSON)
+			if foundResults[resultKey] {
+				continue
 			}
 			currentQueryResults = append(currentQueryResults, SearchResult{
 				FilePath:  filePath,
@@ -140,6 +147,7 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 
 // IndexExcelFile 在调用方事务中替换单个文件的索引。
 func (s *SearcherService) IndexExcelFile(tx *sql.Tx, path string, f *excelize.File) (int, error) {
+	path = canonicalIndexPath(path)
 	writer := newIndexWriter(tx)
 	defer writer.close()
 	if err := writer.beginFile(path); err != nil {

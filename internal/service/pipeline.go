@@ -136,6 +136,7 @@ type indexWriter struct {
 	files      map[string]bool
 	sheets     map[string]int64
 	statements map[string]*sql.Stmt
+	aliases    map[string][]string
 }
 
 func newIndexWriter(tx *sql.Tx) *indexWriter {
@@ -160,13 +161,19 @@ func (w *indexWriter) beginFile(path string) error {
 	if w.files[path] {
 		return nil
 	}
-	for _, q := range []string{
-		"DELETE FROM records WHERE file_path=?",
-		"DELETE FROM cell_keys WHERE row_id IN (SELECT r.id FROM excel_rows r JOIN excel_sheets s ON s.id=r.sheet_id WHERE s.file_path=?)",
-		"DELETE FROM excel_rows WHERE sheet_id IN (SELECT id FROM excel_sheets WHERE file_path=?)",
-		"DELETE FROM excel_sheets WHERE file_path=?",
-	} {
-		if _, err := w.tx.Exec(q, path); err != nil {
+	if w.aliases == nil {
+		paths, err := storedPaths(w.tx)
+		if err != nil {
+			return err
+		}
+		w.aliases = map[string][]string{}
+		for _, stored := range paths {
+			key := canonicalIndexPath(stored)
+			w.aliases[key] = append(w.aliases[key], stored)
+		}
+	}
+	for _, alias := range append(w.aliases[path], path) {
+		if err := deleteIndexedPath(w.tx, alias); err != nil {
 			return err
 		}
 	}
@@ -174,6 +181,7 @@ func (w *indexWriter) beginFile(path string) error {
 	return nil
 }
 func (w *indexWriter) write(batch indexBatch) error {
+	batch.path = canonicalIndexPath(batch.path)
 	if err := w.beginFile(batch.path); err != nil {
 		return err
 	}

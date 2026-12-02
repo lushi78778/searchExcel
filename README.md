@@ -331,11 +331,11 @@ go run ./cmd/xlsverify -xls /path/to/source.xls -reference /path/to/reference.xl
 | `build/` | 本地编译与打包产物 |
 
 - **日常清空**：推荐使用页面中的“清空全部数据”按钮，自动删除 `files/` 并原地 `VACUUM` 收缩 `data.db`。
-- **备份与迁移**：先正常停止服务（`docker compose down` 或 `Ctrl+C`），再复制 `files/` 与 `data.db`。
+- **备份与迁移**：先在程序窗口按 `Ctrl+C` 正常停止服务，再复制 `files/` 与 `data.db`；使用 Docker 部署时通过 `docker compose down` 停止。
 - **完全恢复为全新状态**（操作不可撤销，请先备份）：
 
 ```bash
-docker compose down
+# 先在程序窗口按 Ctrl+C 停止服务，再执行以下命令。
 rm -rf files
 rm -f data.db data.db-journal data.db-wal data.db-shm
 ./scripts/start.sh
@@ -347,6 +347,7 @@ rm -f data.db data.db-journal data.db-wal data.db-shm
 
 - **上传目录不可写**：请检查本机 `files/` 权限，或确认 Docker Desktop 的 File Sharing 已允许共享项目目录；页面顶部会自动提示权限检查结果。
 - **搜索无结果**：请确认整理任务已显示“处理完成”、关键词与目标单元格完整内容一致（区分大小写），以及目标内容并非位于第一行表头。
+- **同一内容出现两次**：先比较完整文件路径中的“导入-…”批次目录。不同批次会分别保留，文件名相同不代表同一来源；同一实际文件的绝对路径、相对路径或符号链接别名会统一去重。程序窗口会记录接收时间、批次名称、上传大小及处理结果，排查时可据此核对，不记录单元格内容。
 - **部分 `.xls` 转换失败**：请在“资料管理与处理记录”中查看具体原因。若文件设置了自定义打开密码或已损坏，请在 Excel 中打开另存为 `.xlsx` 后重新压缩上传。
 - **Docker 启动提示 `data.db` 异常**：若首次手动运行 `docker compose up` 前未先创建空文件 `data.db`，Docker 会将其误建为目录。请先停止容器、确认目录内无重要数据后删除该目录，再执行 `touch data.db` 或按上面的 Docker 手动步骤启动。
 

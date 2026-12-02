@@ -430,13 +430,17 @@ func TestBuiltinXLSConvertAndSearch(t *testing.T) {
 	if err := is.IndexDirectory(root, false); err != nil {
 		t.Fatal(err)
 	}
+	canonicalRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, query := range []string{"张三", "000123", "001234", "987654321098765432", "2025-01-02 03:04:05", strings.Repeat("长文本汉字", 2000)} {
 		result, hits, err := ss.SearchByID(query)
 		if err != nil || hits != uint64(len(paths)) {
 			t.Fatalf("检索结果不完整：长度 %d，命中 %d，错误 %v", len(query), hits, err)
 		}
 		for _, hit := range result[query] {
-			if !strings.HasPrefix(hit.FilePath, root+string(os.PathSeparator)) || filepath.Ext(hit.FilePath) != ".xlsx" {
+			if !strings.HasPrefix(hit.FilePath, canonicalRoot+string(os.PathSeparator)) || filepath.Ext(hit.FilePath) != ".xlsx" {
 				t.Fatalf("来源路径错误：%s", hit.FilePath)
 			}
 		}
