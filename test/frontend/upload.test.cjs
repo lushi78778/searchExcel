@@ -18,6 +18,8 @@ function page() {
     };
   }
   let init, stream, finishUpload, postCount = 0;
+  const timers = new Map();
+  let nextTimer = 0;
   const get = id => {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
@@ -31,18 +33,29 @@ function page() {
     fetch: async (url, options) => {
       if (options.method === "POST") {
         postCount++;
-        return new Promise((resolve, reject) => { finishUpload = { resolve, reject }; });
+        return new Promise((resolve, reject) => {
+          finishUpload = { resolve, reject };
+          options.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+        });
       }
       return response({ writable: true, xls_available: true, indexed_files: 0, job: { running: false } });
     },
-    AbortSignal, FormData: class { append() {} },
+    window: {}, AbortController, FormData: class { append() {} },
     EventSource: class { constructor() { stream = this; } },
     setInterval() {},
+    setTimeout(callback, milliseconds) { timers.set(++nextTimer, { callback, milliseconds }); return nextTimer; },
+    clearTimeout(id) { timers.delete(id); },
   });
   init();
   return { get, get stream() { return stream; }, get posts() { return postCount; },
     complete() { finishUpload.resolve(response({})); },
     disconnect() { finishUpload.reject(new Error("connection reset")); },
+    expire(milliseconds) {
+      const [id, timer] = [...timers].find(([, timer]) => timer.milliseconds === milliseconds);
+      timers.delete(id);
+      timer.callback();
+    },
+    get timerCount() { return timers.size; },
   };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -84,4 +97,25 @@ test("有文件跳过时显示警告完成，并恢复操作按钮", async () =>
   assert.equal(p.get("uploadStatus").textContent, message);
   assert.equal(p.get("searchButton").disabled, false);
   assert.equal(p.get("rebuildButton").disabled, false);
+});
+
+test("无需 AbortSignal.timeout，旧浏览器 AbortError 仍显示超时并释放按钮", async () => {
+  const p = page();
+  await tick();
+  const upload = p.get("zipFileInput").fire("change", { target: { files: [file] } });
+  p.expire(10 * 60 * 1000);
+  await upload;
+  assert.match(p.get("uploadStatus").textContent, /请求等待超时/);
+  assert.equal(p.get("zipFileInput").disabled, false);
+  assert.equal(p.posts, 1);
+  assert.equal(p.timerCount, 0);
+});
+
+test("成功完成的请求清理超时计时器", async () => {
+  const p = page();
+  await tick();
+  const upload = p.get("zipFileInput").fire("change", { target: { files: [file] } });
+  p.complete();
+  await upload;
+  assert.equal(p.timerCount, 0);
 });

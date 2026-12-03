@@ -32,7 +32,7 @@ func TestWebRouterAndEmbeddedAssets(t *testing.T) {
 	engine := gin.New()
 	handler.RegisterRoutes(engine, fs, ss, broker)
 
-	for _, path := range []string{"/", "/static/js/main.js", "/static/css/style.css", "/api/system/status"} {
+	for _, path := range []string{"/", "/static/js/compat.js", "/static/js/main.js", "/static/css/style.css", "/api/system/status"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)

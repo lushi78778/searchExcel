@@ -100,6 +100,8 @@ go test ./test/unit/xlsimport -run '^$' -fuzz FuzzRecordStream -fuzztime 5s
 
 跨平台构建和测试证据不同：程序包交叉编译成功，不代表所有目标架构均完成实机测试。Windows 启动器的 `cmd.exe` 和文件独占锁测试仅在 Windows 上实际运行。
 
+Windows 7/10 共用构建仍处于兼容验证阶段，采用单独的构建脚本和临时 SDK 副本；不会修改开发者安装的 Go。方法、独立验证工具与尚未完成的实机检查见 [Windows 兼容验证](WINDOWS_COMPAT.md)。
+
 页面通过 `resources/embed.go` 内嵌到程序中，不需要构建前复制或运行时寻找资源目录。该声明与资源放在一起，遵循 Go `embed` 的路径规则。
 
 ## 可选配置

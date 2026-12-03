@@ -1,5 +1,6 @@
 "use strict";
 document.addEventListener("DOMContentLoaded", () => {
+  if (window.searchExcelBrowserSupported === false) return;
   const $ = (id) => document.getElementById(id);
   let running = false,
     uploading = false,
@@ -38,28 +39,40 @@ document.addEventListener("DOMContentLoaded", () => {
     box.scrollTop = box.scrollHeight;
   }
   // 统一处理接口错误，向用户提供可以采取行动的中文提示。
-  async function request(url, options = {}) {
-    let response;
+  async function request(url, options = {}, timeoutMs = 10 * 60 * 1000) {
+    // 兼容旧系统浏览器；不依赖 AbortSignal.timeout，也不依赖其超时错误名称。
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
     try {
-      response = await fetch(url, {
-        ...options,
-        signal: options.signal || AbortSignal.timeout(10 * 60 * 1000),
-      });
-    } catch (e) {
-      throw new Error(
-        e.name === "TimeoutError"
-          ? "请求等待超时，请稍后查看处理状态"
-          : "连接中断，请检查服务是否启动。已接收的文件会继续在后台处理",
-      );
+      let response;
+      try {
+        response = await fetch(url, { ...options, signal: controller.signal });
+      } catch {
+        throw new Error(
+          timedOut
+            ? "请求等待超时，请稍后查看处理状态"
+            : "连接中断，请检查服务是否启动。已接收的文件会继续在后台处理",
+        );
+      }
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error(
+          timedOut
+            ? "请求等待超时，请稍后查看处理状态"
+            : "服务返回异常，请稍后重试或查看处理记录",
+        );
+      }
+      if (!response.ok) throw new Error(data.error || "操作未完成，请稍后重试");
+      return data;
+    } finally {
+      clearTimeout(timer);
     }
-    let data;
-    try {
-      data = await response.json();
-    } catch {
-      throw new Error("服务返回异常，请稍后重试或查看处理记录");
-    }
-    if (!response.ok) throw new Error(data.error || "操作未完成，请稍后重试");
-    return data;
   }
   // 忽略过期快照，刷新页面或重新连接后仍能恢复当前进度。
   function renderJob(job) {
@@ -100,9 +113,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (polling) return;
     polling = true;
     try {
-      const data = await request("/api/system/status", {
-        signal: AbortSignal.timeout(8000),
-      });
+      const data = await request("/api/system/status", {}, 8000);
       $("connectionStatus").textContent = "本地服务已连接";
       $("connectionStatus").className = "connection online";
       serverWritable = data.writable;

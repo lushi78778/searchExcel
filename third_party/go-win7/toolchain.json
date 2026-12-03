@@ -1,0 +1,25 @@
+{
+  "version": "go1.24.13",
+  "upstream": "https://github.com/XTLS/go-win7",
+  "revision": "9dd0f3fda3ebea6a7a983ce03e95281467d653f0",
+  "archives": {
+    "darwin/arm64": {
+      "filename": "go1.24.13.darwin-arm64.tar.gz",
+      "sha256": "f282d882c3353485e2fc6c634606d85caf36e855167d59b996dbeae19fa7629a"
+    },
+    "linux/amd64": {
+      "filename": "go1.24.13.linux-amd64.tar.gz",
+      "sha256": "1fc94b57134d51669c72173ad5d49fd62afb0f1db9bf3f798fd98ee423f8d730"
+    }
+  },
+  "patches": [
+    {
+      "file": "go-1-24.diff",
+      "sha256": "8b40f39b2f645f00d781f49b5b68589aabd43a1f871a268b4fa8b9564a8869ab"
+    },
+    {
+      "file": "legacy-1-24.diff",
+      "sha256": "c991d3aa9d31ff79ed6fd87ccab6c30cc8e32677b38d541326616e0b44f80770"
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+name: Windows 兼容试用构建
+
+# 实机验收前仅按需生成测试附件，不替换正式 Release。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 交叉编译 Win7 / Win10 64 位试用包
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: 网页兼容与构建工具检查
+        run: |
+          node --test test/frontend/*.test.cjs
+          python3 -m unittest discover -s test/release -p 'test_*.py'
+      - name: 使用官方 SDK 和固定补丁构建
+        env:
+          PREVIEW_OUTPUT: ${{ runner.temp }}/windows-compat
+        run: python3 scripts/windows_compat.py --output "$PREVIEW_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-compat-preview
+          path: ${{ runner.temp }}/windows-compat/*
+          if-no-files-found: error
+          retention-days: 14
+
+  verify:
+    name: 在现代 Windows 运行兼容程序
+    needs: build
+    # 该运行器不等同于 Win7 或 Win10 实机验收，旧系统仍需单独测试。
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: windows-compat-preview
+          path: preview
+      - name: 解压并验证真实交付程序
+        shell: pwsh
+        run: |
+          $expected = @('searchExcel_windows_amd64_win7_preview.zip', 'searchExcel_windows_check.zip')
+          $verified = @()
+          foreach ($line in Get-Content preview/SHA256SUMS) {
+            $hash, $name = $line -split '  ', 2
+            if ($name -notin $expected -or $name -in $verified) { throw '附件校验清单异常' }
+            $actual = (Get-FileHash (Join-Path preview $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $hash) { throw "附件哈希不一致：$name" }
+            $verified += $name
+          }
+          if ($verified.Count -ne $expected.Count) { throw '附件校验清单不完整' }
+          Expand-Archive preview/searchExcel_windows_amd64_win7_preview.zip -DestinationPath unpacked
+          Expand-Archive preview/searchExcel_windows_check.zip -DestinationPath unpacked
+          $program = (Resolve-Path unpacked/searchExcel_windows_amd64/searchExcel.exe).Path
+          & unpacked/searchExcel_windows_check/searchExcel-check.exe -program $program -report windows-check-report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: windows-compat-report
+          path: windows-check-report.json
+          if-no-files-found: warn
+          retention-days: 14

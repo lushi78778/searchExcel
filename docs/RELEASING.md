@@ -4,6 +4,20 @@
 
 本页供维护者使用。普通用户只需下载程序包并运行启动脚本。
 
+Windows 7/10 共用构建目前通过 `windows-compat.yml` 手动生成试用附件，不修改正式发布门禁。该流程使用固定源码补丁交叉编译，并在 Windows Server 2022 运行独立功能检查；不能替代 Win7、Win10 实机验收。详见 [Windows 兼容验证](WINDOWS_COMPAT.md)。
+
+## Windows 兼容预发布
+
+预发布使用 `vX.Y.Z-rc.N` 标签，例如 `v2.8.0-rc.1`。提交并推送标签后，从该标签运行兼容工作流：
+
+```bash
+gh workflow run windows-compat.yml --ref v2.8.0-rc.1
+```
+
+该流程不自动公开 Release。维护者确认构建及 Windows 检查通过，下载同一次运行的程序包、独立验证工具、`SHA256SUMS` 与报告，核对 `BUILD_INFO.json` 中的源码提交和干净状态后，创建带 `--prerelease --latest=false` 的发布页面。预发布不会替换正式最新版，`release.yml` 的主/次版本触发规则保持不变。
+
+同一个 `searchExcel_windows_amd64_win7_preview.zip` 面向 Win7 SP1 / Win10 64 位测试；不另分 Win7 与 Win10 包。验证报告需区分开发构建、最终标签构建、虚拟机功能测试和实体机性能测试。
+
 ## 日常检查
 
 提交到 `master` 或创建 PR 时，`ci.yml` 在 Windows、macOS、Linux 运行无 CGO 测试、静态检查及原生构建；macOS 使用 `macos-15-intel`，Linux 另外运行全模块竞态检测、发布门禁与前端交互测试。

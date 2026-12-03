@@ -8,6 +8,8 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
+**Windows 兼容预发布：[v2.8.0-rc.1](https://github.com/lushi78778/searchExcel/releases/tag/v2.8.0-rc.1)。同一个 Windows 64 位包面向 Win7 SP1 / Win10 验收，已完成开发构建的 Win7 虚拟机验证，最终包仍待真机测试。**
+
 ## 第一次使用
 
 1. 从发布页面下载适合自己系统和处理器的 ZIP 程序包。
@@ -32,6 +34,8 @@
 | Linux：ARM64 | `searchExcel_linux_arm64.zip` | 运行 `./start.sh` |
 
 发布附件中的 `SHA256SUMS` 可用于核对下载完整性。六个平台均提供原生包，发布包不含录入数据。
+
+当前正式 Windows 包要求 **Windows 10 或以上版本**。Windows 7 SP1 64 位正在进行兼容验证，试用构建与实测边界见 [Windows 兼容验证](docs/WINDOWS_COMPAT.md)。
 
 ### 页面没有自动打开
 
@@ -94,8 +98,9 @@
 | [开发指南](docs/DEVELOPMENT.md) | 源码结构、本地运行、配置、接口、测试和打包 |
 | [部署指南](docs/DEPLOYMENT.md) | 可选 Docker 部署、端口、镜像源及数据挂载 |
 | [发布指南](docs/RELEASING.md) | GitHub Actions、版本门禁、手动补丁发布 |
+| [Windows 兼容验证](docs/WINDOWS_COMPAT.md) | Win7 / Win10 共用试用构建、独立检查与实测边界 |
 | [XLS 模块说明](docs/xlsimport.md) | 内置转换范围、限制、合成样本及对照验证 |
-| [发布说明](docs/RELEASE_NOTES.md) | 当前已发布版本的更新记录 |
+| [发布说明](docs/RELEASE_NOTES.md) | 当前版本的更新记录和验证范围 |
 
 ## 开源与审查
 

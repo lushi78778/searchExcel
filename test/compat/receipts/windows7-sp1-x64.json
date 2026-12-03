@@ -1,0 +1,59 @@
+{
+  "date": "2026-12-03",
+  "environment": {
+    "os": "Windows 7 Ultimate SP1 x64",
+    "version": "6.1.7601",
+    "utm": "5.0.9",
+    "host_arch": "arm64",
+    "guest_arch": "amd64",
+    "memory_mib": 4096,
+    "cpu_cores": 1,
+    "mode": "x86_64 emulation",
+    "hotfixes": [
+      "KB2534111",
+      "KB976902"
+    ],
+    "extra_hotfixes_installed": false,
+    "browser_installer": "Firefox 115.31.0 ESR win64 zh-CN",
+    "browser_runtime": "Mozilla/5.0 (Windows NT 6.1; Win64; x64; rv:109.0) Gecko/20100101 Firefox/115.0"
+  },
+  "automated": {
+    "program_sha256": "086ddd5daa27a906b99e50d847b9b1dc259d6dc2f8c0be0e6772e3028cf980db",
+    "toolchain": "go1.24.13",
+    "system": "Microsoft Windows [Version 6.1.7601]",
+    "arch": "amd64",
+    "started": "2026-12-03T19:18:40+08:00",
+    "checks": [
+      "中文临时目录启动、数据库初始化与空闲端口选择",
+      "页面与内嵌资源可访问",
+      "递归 ZIP、真实 BIFF XLS 转换与坏文件跳过",
+      "XLS/XLSX 精确搜索、来源路径与文件下载",
+      "进程异常结束后重启，数据库及搜索结果恢复"
+    ],
+    "passed": true,
+    "seconds": 1.6386718999999998
+  },
+  "browser": {
+    "passed": true,
+    "checks": [
+      "通过原生文件选择框上传合成递归 ZIP",
+      "正常 XLS 转换并索引，坏文件跳过，进度显示 100%",
+      "完整编号精确搜索、整行内容及来源路径展示",
+      "点击页面导出按钮，实际下载 CSV 并核对原始字节"
+    ],
+    "csv": {
+      "encoding": "UTF-8 BOM",
+      "rows": 2,
+      "keyword": "001234",
+      "sha256": "bb0dd05154f46747ad94fef2840b8b0a9379e25d03c0a2bd1fef6e78cc443b23"
+    }
+  },
+  "limits": [
+    "不是低配置实体机性能测试",
+    "没有验证 Windows 8/8.1/10/11 的这一版二进制",
+    "未单独验证 Chrome 109",
+    "没有完成 Ctrl+C 人工退出验收",
+    "自动唤起默认浏览器未单独验收"
+  ],
+  "iso_sha256": "70cdfb0cdcbeb2659163e9417d5c242b37ae564da810e7da21dac5c8492ab72f"
+}

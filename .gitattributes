@@ -1,1 +1,4 @@
 *.bat text eol=crlf
+
+# 上游补丁按原始字节校验；上下文中的空格和 Tab 属于补丁格式。
+third_party/go-win7/*.diff -text -whitespace
