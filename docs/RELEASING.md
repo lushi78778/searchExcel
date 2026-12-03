@@ -1,0 +1,53 @@
+# 构建与发布
+
+[返回项目说明](../README.md) · [开发与测试](DEVELOPMENT.md)
+
+本页供维护者使用。普通用户只需下载程序包并运行启动脚本。
+
+## 日常检查
+
+提交到 `master` 或创建 PR 时，`ci.yml` 在 Windows、macOS、Linux 运行无 CGO 测试、静态检查及原生构建；macOS 使用 `macos-15-intel`，Linux 另外运行全模块竞态检测、发布门禁与前端交互测试。
+
+## 版本触发规则
+
+采用正常的 `x.y.z` 迭代：
+
+- `v2.2.0 → v2.3.0`、`v2.3.0 → v3.0.0`：自动构建并发布。
+- `v2.3.0 → v2.3.1`：补丁更新，不触发自动发布。
+- 预发布标签、重复版本、倒退版本不自动发布。
+- 标签可带 `v` 前缀，也可使用纯数字三段版本；自动发布的 `z` 必须为 `0`，补丁版本须显式手动发布。
+
+推送新的主/次版本标签即可触发 `release.yml`。工作流读取全部正式标签并按数值比较，只有主版本或次版本增长时继续。
+
+## 发布过程
+
+1. 检查版本门禁，并从该标签读取待构建代码。
+2. 在 Windows、macOS、Linux 测试目标标签，全部通过后构建六个平台的原生 ZIP。
+3. 校验包内目录、必需文档、许可源码与数据排除规则，生成 `SHA256SUMS`。
+4. 从标签内的 `docs/RELEASE_NOTES.md` 生成发布说明，保留免责声明并附本次提交记录。
+5. 创建草稿，上传六个 ZIP 和校验文件，确认附件齐全后公开 Release。已公开的版本不会被重跑覆盖。
+
+仅发布任务获得 `contents: write`；测试和构建只获得读取权限。使用仓库自带的 `GITHUB_TOKEN`，不需要额外保存个人 token。
+
+## 首次接入或重跑
+
+首次版本标签早于工作流创建时，在 GitHub Actions 的“构建与发布版本”中手动运行一次，填写现有标签，例如 `v2.3.0`；构建仍从该标签读取，保持版本内容一致。
+
+也可执行：
+
+```bash
+gh workflow run release.yml --ref master -f tag=v2.3.0
+```
+
+手动运行默认也跳过补丁版本。需要发布补丁修复时，显式启用 `allow_patch`，且版本必须高于已有正式标签；推送补丁标签仍不会触发自动发布：
+
+```bash
+gh workflow run release.yml --ref master -f tag=v2.6.1 -f allow_patch=true
+```
+
+本地检查发布策略：
+
+```bash
+python3 -m unittest discover -s test/release -p 'test_*.py'
+python3 scripts/release.py check v2.3.0
+```

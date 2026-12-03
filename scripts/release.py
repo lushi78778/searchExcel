@@ -73,9 +73,9 @@ def verify(directory):
                 relative = PurePosixPath(entry)
                 if not entry.startswith(prefix) or ".." in relative.parts or "\\" in entry:
                     raise ValueError(f"程序包存在异常路径：{name}")
-                if any(part in ("files", "local-test", "backups", "testdata") for part in relative.parts):
+                if any(part in ("files", "local-test", "backups", "test", "tests", "testdata") for part in relative.parts):
                     raise ValueError(f"程序包混入运行或测试数据：{name}")
-                if relative.name.startswith("data.db") or relative.suffix.lower() in (".xls", ".xlsx", ".dll", ".c", ".cpp", ".cxx"):
+                if relative.name.startswith("data.db") or relative.name.endswith("_test.go") or relative.suffix.lower() in (".xls", ".xlsx", ".dll", ".c", ".cpp", ".cxx"):
                     raise ValueError(f"程序包混入数据或外部组件：{name}")
             binary = "searchExcel.exe" if "windows" in name else "searchExcel"
             launcher = "start.bat" if "windows" in name else "start.command" if "darwin" in name else "start.sh"

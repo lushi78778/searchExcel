@@ -23,3 +23,8 @@
 *.backup
 __pycache__/
 *.py[cod]
+
+# 测试代码与合成样本仅用于开发，不进入镜像构建上下文。
+/test/
+**/*_test.go
+**/testdata/

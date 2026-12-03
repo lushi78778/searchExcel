@@ -1,4 +1,4 @@
-module searchExcel
+module github.com/lushi78778/searchExcel
 
 go 1.24.4
 

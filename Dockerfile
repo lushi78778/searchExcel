@@ -13,7 +13,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 go build -ldflags="-w -s" -o /app/searchExcel ./cmd/server
+RUN CGO_ENABLED=0 go build -ldflags="-w -s" -o /app/searchExcel ./src/cmd/server
 
 # 第二阶段：极简运行镜像，前端资源已内嵌，表格转换无需 Office 运行时。
 FROM ${RUNTIME_IMAGE}
@@ -24,7 +24,7 @@ WORKDIR /app
 
 COPY --from=builder /app/searchExcel .
 COPY ./third_party/xlsimport/LICENSE ./third_party/xlsimport/LICENSE-APACHE ./third_party/xlsimport/NOTICE ./licenses/xlsimport/
-COPY ./internal/xlsimport/*.go ./licenses/xlsimport/source/
+COPY ./src/xlsimport/*.go ./licenses/xlsimport/source/
 
 RUN mkdir -p /app/files
 VOLUME /app/files

@@ -1,8 +1,8 @@
-.PHONY: run start build clean test race vet fmt check bench package up docker-up docker-down docker-logs tidy
+.PHONY: run start build clean test test-go test-web test-release race vet fmt check bench package up docker-up docker-down docker-logs tidy
 
-# 本地开发：启动 Web 服务（默认读取 ./config.yaml 或 ./configs/config.yaml）。
+# 本地源码启动；无配置文件时使用内置默认值。
 run:
-	go run ./cmd/server
+	go run ./src/cmd/server
 
 # 原生启动，不依赖 Docker；源码目录先执行 make build。
 start:
@@ -10,28 +10,37 @@ start:
 
 build:
 	mkdir -p build
-	CGO_ENABLED=0 go build -o build/searchExcel ./cmd/server
+	CGO_ENABLED=0 go build -o build/searchExcel ./src/cmd/server
 
+# 仅清理编译产物；不删除上传文件或数据库。
 clean:
 	rm -rf build
 
-test:
-	go test ./tests/...
+test: test-go test-web test-release
+
+test-go:
+	go test ./...
+
+test-web:
+	node --test test/frontend/*.test.cjs
+
+test-release:
+	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s test/release -p 'test_*.py'
 
 race:
-	go test -race ./tests/...
+	go test -race ./...
 
 vet:
 	go vet ./...
 
 fmt:
-	gofmt -w cmd internal web tests
+	gofmt -w src resources test
 
 check: test vet
 
 # 使用合成工作簿比较存储布局和协程数量，不读取用户数据。
 bench:
-	go test ./tests -run '^$$' -bench 'BenchmarkIndex(Storage|Pipeline)' -benchmem
+	go test ./test/unit/service -run '^$$' -bench 'BenchmarkIndex(Storage|Pipeline)' -benchmem
 
 package:
 	bash scripts/build.sh
@@ -39,6 +48,8 @@ package:
 up: start
 
 docker-up:
+	mkdir -p files
+	test -e data.db || touch data.db
 	docker compose up -d --build --wait
 
 docker-down:

@@ -35,12 +35,12 @@ jobs:
         run: |
           go test ./...
           go vet ./...
-          go build ./cmd/server
+          go build -o build/searchExcel${{ runner.os == 'Windows' && '.exe' || '' }} ./src/cmd/server
       - name: 竞态检测与发布门禁测试
         if: runner.os == 'Linux'
         run: |
-          go test -race ./tests/...
-          python3 -m unittest discover -s tests -p 'test_release.py'
+          go test -race ./...
+          python3 -m unittest discover -s test/release -p 'test_*.py'
       - name: 网页上传防重复测试
         if: runner.os == 'Linux'
-        run: node --test tests/upload.test.cjs
+        run: node --test test/frontend/*.test.cjs

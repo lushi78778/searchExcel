@@ -1,0 +1,175 @@
+package handler
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/lushi78778/searchExcel/src/config"
+	"github.com/lushi78778/searchExcel/src/service"
+	"github.com/lushi78778/searchExcel/src/sse"
+)
+
+type SystemHandler struct {
+	fileService   *service.FileService
+	searchService *service.SearcherService
+	broker        *sse.Broker
+	statsMu       sync.Mutex
+	statsVersion  int64
+	statsValid    bool
+	statsFiles    int
+	statsKeys     int
+}
+
+func NewSystemHandler(fs *service.FileService, ss *service.SearcherService, broker *sse.Broker) *SystemHandler {
+	return &SystemHandler{fileService: fs, searchService: ss, broker: broker}
+}
+
+func (h *SystemHandler) StreamProgress(c *gin.Context) {
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("X-Accel-Buffering", "no")
+	client := make(chan string, 16)
+	h.broker.AddClient(client)
+	defer h.broker.RemoveClient(client)
+	c.Writer.Flush()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.Request.Context().Done():
+			return
+		case data := <-client:
+			fmt.Fprintf(c.Writer, "data: %s\n\n", data)
+			c.Writer.Flush()
+		case <-ticker.C:
+			data, _ := json.Marshal(h.broker.Snapshot())
+			fmt.Fprintf(c.Writer, "data: %s\n\n", data)
+			c.Writer.Flush()
+		}
+	}
+}
+
+func (h *SystemHandler) Status(c *gin.Context) {
+	var files, keys int
+	// 整理期间直接返回任务快照，避免查询统计时等待写事务。
+	job := h.broker.Snapshot()
+	if !job.Running {
+		h.statsMu.Lock()
+		if !h.statsValid || h.statsVersion != job.Updated {
+			err := h.searchService.GetDB().QueryRow(`SELECT COUNT(*) FROM (SELECT file_path FROM records UNION SELECT file_path FROM excel_sheets)`).Scan(&files)
+			if err == nil {
+				err = h.searchService.GetDB().QueryRow(`SELECT (SELECT COUNT(*) FROM records)+(SELECT COUNT(*) FROM cell_keys)`).Scan(&keys)
+			}
+			if err != nil {
+				h.statsMu.Unlock()
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "搜索数据暂时无法读取，请稍后重试"})
+				return
+			}
+			h.statsFiles, h.statsKeys = files, keys
+			h.statsValid = true
+			h.statsVersion = job.Updated
+		}
+		files, keys = h.statsFiles, h.statsKeys
+		h.statsMu.Unlock()
+	}
+	writable := true
+	hint := ""
+	probe, err := os.CreateTemp(config.Conf.Paths.FilesPath, ".权限检查-")
+	if err != nil {
+		writable = false
+		hint = "资料目录不可写，请将程序移到有写入权限的目录，或检查资料目录权限"
+	} else {
+		name := probe.Name()
+		probe.Close()
+		os.Remove(name)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"job":            job,
+		"indexed_files":  files,
+		"indexed_values": keys,
+		"writable":       writable,
+		"hint":           hint,
+		"xls_available":  true,
+	})
+}
+
+func (h *SystemHandler) DownloadFile(c *gin.Context) {
+	path := c.Query("path")
+	if path == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择要下载的文件"})
+		return
+	}
+	base, err := filepath.EvalSymlinks(config.Conf.Paths.FilesPath)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "文件目录暂时不可用"})
+		return
+	}
+	base, _ = filepath.Abs(base)
+	requested := path
+	if !filepath.IsAbs(path) {
+		abs, _ := filepath.Abs(path)
+		rel, _ := filepath.Rel(base, abs)
+		if rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			requested = abs
+		} else {
+			requested = filepath.Join(base, path)
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(requested)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "文件不存在，可能已被移动或清理，请重新上传"})
+		return
+	}
+	rel, err := filepath.Rel(base, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "只能下载已上传的文件"})
+		return
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || info.IsDir() {
+		c.JSON(http.StatusNotFound, gin.H{"error": "文件不存在"})
+		return
+	}
+	c.FileAttachment(resolved, filepath.Base(resolved))
+}
+
+func (h *SystemHandler) ClearAllData(c *gin.Context) {
+	if !h.broker.TryStart("正在清空已上传文件和搜索数据…") {
+		c.JSON(http.StatusConflict, gin.H{"error": service.ErrBusy.Error()})
+		return
+	}
+	if err := h.fileService.ClearAllFiles(); err != nil {
+		h.finishError(c, err)
+		return
+	}
+	if err := h.searchService.ClearIndex(); err != nil {
+		h.finishError(c, err)
+		return
+	}
+	h.broker.Notify(sse.ProgressUpdate{Step: "finished", Message: "已清空全部数据，可以重新上传压缩包"})
+	c.JSON(http.StatusOK, gin.H{"message": "已清空全部数据"})
+}
+
+func (h *SystemHandler) finishError(c *gin.Context, err error) {
+	log.Printf("管理操作失败：%v", err)
+	msg := "操作未完成，请检查文件目录权限和磁盘空间后重试"
+	h.broker.Notify(sse.ProgressUpdate{Step: "error", Level: "error", Message: msg})
+	c.JSON(http.StatusInternalServerError, gin.H{"error": msg})
+}
+
+func (h *SystemHandler) RebuildIndex(c *gin.Context) {
+	if err := h.fileService.RebuildIndex(); err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"message": "已开始重新整理，完成前会保留原有搜索数据"})
+}

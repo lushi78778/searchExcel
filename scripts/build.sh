@@ -34,7 +34,7 @@ for target in "${TARGETS[@]}"; do
     [ "$target_os" != windows ] || binary_name="${APP_NAME}.exe"
     mkdir -p "$output_dir"
     echo "正在编译：$target"
-    if ! env CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" go build -trimpath -ldflags="-w -s" -o "$output_dir/$binary_name" ./cmd/server; then
+    if ! env CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" go build -trimpath -ldflags="-w -s" -o "$output_dir/$binary_name" ./src/cmd/server; then
         echo "编译失败：$target" >&2
         rm -rf "$output_dir"
         failed=$((failed + 1))
@@ -42,7 +42,7 @@ for target in "${TARGETS[@]}"; do
     fi
     mkdir -p "$output_dir/docs"
     # 保留文档层级，并将源码仓库路径改为程序包中实际存在的位置。
-    sed -e 's|](configs/config.yaml)|](https://github.com/lushi78778/searchExcel/blob/master/configs/config.yaml)|g' \
+    sed -e 's|](configs/config.example.yaml)|](https://github.com/lushi78778/searchExcel/blob/master/configs/config.example.yaml)|g' \
         -e 's|](docker-compose.yml)|](https://github.com/lushi78778/searchExcel/blob/master/docker-compose.yml)|g' \
         -e 's|third_party/xlsimport/|licenses/xlsimport/|g' \
         README.md > "$output_dir/README.md"
@@ -53,7 +53,10 @@ for target in "${TARGETS[@]}"; do
     license_dir="$output_dir/licenses/xlsimport"
     mkdir -p "$license_dir/source"
     cp third_party/xlsimport/LICENSE third_party/xlsimport/LICENSE-APACHE third_party/xlsimport/NOTICE "$license_dir/"
-    cp internal/xlsimport/*.go "$license_dir/source/"
+    for source in src/xlsimport/*.go; do
+        case "$source" in *_test.go) continue ;; esac
+        cp "$source" "$license_dir/source/"
+    done
     if [ "$target_os" = windows ]; then
         # 与源码启动器共用 ASCII 内容；显式生成 CRLF，避免 cmd 错误拆分 UTF-8 行。
         awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' scripts/start.bat > "$output_dir/start.bat"
