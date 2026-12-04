@@ -242,25 +242,30 @@ func verify(program string, report *receipt) (err error) {
 			Step, Level, Message string
 		}
 	}
-	deadline := time.Now().Add(3 * time.Minute)
-	for {
-		data, err := request("GET", s.address+"/api/system/status", "", nil)
-		if err != nil {
-			return err
+	waitForIndex := func() error {
+		deadline := time.Now().Add(3 * time.Minute)
+		for {
+			data, err := request("GET", s.address+"/api/system/status", "", nil)
+			if err != nil {
+				return err
+			}
+			if err := json.Unmarshal(data, &status); err != nil {
+				return err
+			}
+			if status.Job.Step == "error" {
+				return fmt.Errorf("整理失败：%s", status.Job.Message)
+			}
+			if status.Job.Step == "finished" && !status.Job.Running {
+				return nil
+			}
+			if time.Now().After(deadline) {
+				return fmt.Errorf("整理进度超时：%s", status.Job.Message)
+			}
+			time.Sleep(200 * time.Millisecond)
 		}
-		if err = json.Unmarshal(data, &status); err != nil {
-			return err
-		}
-		if status.Job.Step == "error" {
-			return fmt.Errorf("整理失败：%s", status.Job.Message)
-		}
-		if status.Job.Step == "finished" && !status.Job.Running {
-			break
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("整理进度超时：%s", status.Job.Message)
-		}
-		time.Sleep(200 * time.Millisecond)
+	}
+	if err := waitForIndex(); err != nil {
+		return err
 	}
 	if status.IndexedFiles != 2 || status.Job.Level != "warning" {
 		return fmt.Errorf("正常文件或跳过计数异常：%+v", status)
@@ -312,6 +317,19 @@ func verify(program string, report *receipt) (err error) {
 		return err
 	}
 	check("进程异常结束后重启，数据库及搜索结果恢复")
+	if _, err := request("POST", s.address+"/api/system/rebuild", "", nil); err != nil {
+		return err
+	}
+	if err := waitForIndex(); err != nil {
+		return err
+	}
+	if status.IndexedFiles != 2 || !strings.Contains(status.Job.Message, "复用 2 个未变更文件") {
+		return fmt.Errorf("重新整理未复用两份未变更的来源：%+v", status)
+	}
+	if err := search(); err != nil {
+		return err
+	}
+	check("重新整理复用未变更索引，搜索结果相同")
 	if _, err := request("POST", s.address+"/api/system/clear", "", nil); err != nil {
 		return err
 	}

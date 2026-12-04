@@ -8,7 +8,7 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
-**当前迭代版本 v2.8.8** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
+**当前迭代版本 v2.8.9** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
 
 ## 第一次使用
 
@@ -77,7 +77,7 @@
 - 备份：一起复制 `files/` 和 `data.db`；如仍有数据库辅助文件，也一并保留。
 - 恢复到新目录：新建索引的来源路径会随 `files/` 迁移。使用旧版创建的索引时，迁移后请执行一次“重新整理”。
 - 升级：先备份，再替换程序和启动脚本，保留原来的数据目录。发布包不携带数据库或上传文件。
-- 重新整理：扫描已有资料重建索引。`.xls` 和 `.xlsx` 都按原件整理，无法读取的表格会跳过。没有任何文件成功，或遇到系统错误、任务取消时，保留原有索引。
+- 重新整理会索引新增和变更的 `.xls`、`.xlsx`，移除已删除来源的搜索记录，复用大小与修改时间均未变的索引。旧数据库首次整理时会补录文件信息。无法读取的表格会跳过。文件全部处理失败、任务取消或发生系统错误时，保留已有索引。
 - 清空资料：使用页面中的“清空全部数据”，会删除上传文件和索引，**无法撤销**。
 
 ## 常见问题

@@ -59,7 +59,7 @@ func canonicalIndexPath(path string) string {
 // storedPaths 只读取索引中的来源路径，供重新索引时替换同一文件的历史别名。
 func storedPaths(tx *sql.Tx) ([]string, error) {
 	rows, err := tx.Query(`SELECT file_path FROM records WHERE file_path IS NOT NULL AND file_path<>''
- UNION SELECT file_path FROM excel_sheets`)
+ UNION SELECT file_path FROM excel_sheets UNION SELECT file_path FROM excel_indexed_files`)
 	if err != nil {
 		return nil, err
 	}
@@ -81,6 +81,7 @@ func deleteIndexedPath(tx *sql.Tx, path string) error {
 		"DELETE FROM cell_keys WHERE row_id IN (SELECT r.id FROM excel_rows r JOIN excel_sheets s ON s.id=r.sheet_id WHERE s.file_path=?)",
 		"DELETE FROM excel_rows WHERE sheet_id IN (SELECT id FROM excel_sheets WHERE file_path=?)",
 		"DELETE FROM excel_sheets WHERE file_path=?",
+		"DELETE FROM excel_indexed_files WHERE file_path=?",
 	} {
 		if _, err := tx.Exec(query, path); err != nil {
 			return err

@@ -21,12 +21,13 @@ func initializeSchema(db *sql.DB) error {
  CREATE INDEX IF NOT EXISTS idx_excel_rows_sheet ON excel_rows(sheet_id);
  CREATE TABLE IF NOT EXISTS cell_keys(value TEXT NOT NULL,row_id INTEGER NOT NULL,PRIMARY KEY(value,row_id)) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS idx_cell_keys_row ON cell_keys(row_id);
+ CREATE TABLE IF NOT EXISTS excel_indexed_files(file_path TEXT PRIMARY KEY,size INTEGER NOT NULL,mtime_ns INTEGER NOT NULL,row_count INTEGER NOT NULL);
 	 CREATE TABLE IF NOT EXISTS pending_clear(committed INTEGER PRIMARY KEY CHECK(committed=1));
  `)
 	return err
 }
 
-const clearSQL = `DELETE FROM cell_keys; DELETE FROM excel_rows; DELETE FROM excel_sheets; DELETE FROM records;`
+const clearSQL = `DELETE FROM cell_keys; DELETE FROM excel_rows; DELETE FROM excel_sheets; DELETE FROM records; DELETE FROM excel_indexed_files;`
 
 type indexRow struct {
 	Number int             `json:"number"`
@@ -160,22 +161,47 @@ func (w *indexWriter) prepare(query string) (*sql.Stmt, error) {
 	}
 	return stmt, err
 }
+func (w *indexWriter) loadAliases() error {
+	if w.aliases != nil {
+		return nil
+	}
+	paths, err := storedPaths(w.tx)
+	if err != nil {
+		return err
+	}
+	w.aliases = map[string][]string{}
+	w.exact = map[string]bool{}
+	for _, stored := range paths {
+		w.exact[stored] = true
+		key := resolveIndexPath(stored)
+		w.aliases[key] = append(w.aliases[key], stored)
+	}
+	return nil
+}
+
+func (w *indexWriter) pruneMissingFiles(present map[string]bool) error {
+	if err := w.loadAliases(); err != nil {
+		return err
+	}
+	for path, aliases := range w.aliases {
+		if present[path] {
+			continue
+		}
+		for _, stored := range aliases {
+			if err := deleteIndexedPath(w.tx, stored); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (w *indexWriter) beginFile(path string) error {
 	if w.files[path] {
 		return nil
 	}
-	if w.aliases == nil {
-		paths, err := storedPaths(w.tx)
-		if err != nil {
-			return err
-		}
-		w.aliases = map[string][]string{}
-		w.exact = map[string]bool{}
-		for _, stored := range paths {
-			w.exact[stored] = true
-			key := resolveIndexPath(stored)
-			w.aliases[key] = append(w.aliases[key], stored)
-		}
+	if err := w.loadAliases(); err != nil {
+		return err
 	}
 	seen := map[string]bool{}
 	for _, alias := range w.aliases[path] {
@@ -191,6 +217,15 @@ func (w *indexWriter) beginFile(path string) error {
 	}
 	w.files[path] = true
 	return nil
+}
+
+func (w *indexWriter) recordFile(path string, stamp fileStamp, rows int) error {
+	statement, err := w.prepare(`INSERT INTO excel_indexed_files(file_path,size,mtime_ns,row_count) VALUES(?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	_, err = statement.Exec(storeIndexPath(path), stamp.size, stamp.mtimeNS, rows)
+	return err
 }
 
 // 文件在读取中途失去访问权限时，撤掉该文件的部分写入，其余文件继续。
