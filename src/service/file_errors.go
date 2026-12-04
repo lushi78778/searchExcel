@@ -83,7 +83,7 @@ func warnFileSkipped(b *sse.Broker, path string, err error) {
 	case errors.As(err, &inputError):
 		reason = "无法解析表格：" + inputError.cause.Error() + "；原文件已保留"
 	case errors.Is(err, xlsimport.ErrMalformed) || errors.Is(err, xlsimport.ErrUnsupported) || errors.Is(err, xlsimport.ErrLimit):
-		reason = "无法转换表格：" + err.Error() + "；原文件已保留"
+		reason = "无法读取表格：" + err.Error() + "；原文件已保留"
 	}
 	message := fmt.Sprintf("已跳过「%s」：%s", name, reason)
 	log.Printf("%s：%v", message, err)

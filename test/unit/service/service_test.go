@@ -454,8 +454,8 @@ func TestClearIndexShrinksAndWipesDatabaseFile(t *testing.T) {
 	}
 }
 
-func TestBuiltinXLSConvertAndSearch(t *testing.T) {
-	t.Setenv("CONVERT_WORKERS", "3")
+func TestDirectXLSIndexPreservesSearchValues(t *testing.T) {
+	t.Setenv("INDEX_WORKERS", "3")
 	root := t.TempDir()
 	data := xlsFixture(t, "cached.b64")
 	paths := []string{"名单.xls", "子目录/名单.XLS", "子目录/再次/名单.xls"}
@@ -471,10 +471,6 @@ func TestBuiltinXLSConvertAndSearch(t *testing.T) {
 	ss := testSearcher(t)
 	broker := sse.NewBroker()
 	is := service.NewIndexerService(ss, broker)
-	fs := service.NewFileService(is, broker)
-	if err := fs.ConvertDirectory(root); err != nil {
-		t.Fatal(err)
-	}
 	if err := is.IndexDirectory(root, false); err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +484,7 @@ func TestBuiltinXLSConvertAndSearch(t *testing.T) {
 			t.Fatalf("检索结果不完整：长度 %d，命中 %d，错误 %v", len(query), hits, err)
 		}
 		for _, hit := range result[query] {
-			if !strings.HasPrefix(hit.FilePath, canonicalRoot+string(os.PathSeparator)) || filepath.Ext(hit.FilePath) != ".xlsx" {
+			if !strings.HasPrefix(hit.FilePath, canonicalRoot+string(os.PathSeparator)) || !strings.EqualFold(filepath.Ext(hit.FilePath), ".xls") {
 				t.Fatalf("来源路径错误：%s", hit.FilePath)
 			}
 		}
@@ -499,12 +495,11 @@ func TestBuiltinXLSConvertAndSearch(t *testing.T) {
 		if err != nil || sha256.Sum256(after) != sha256.Sum256(data) {
 			t.Fatal("原 XLS 被修改")
 		}
-		if service.ConvertedFile(path) == "" {
-			t.Fatal("成功转换未生成标记")
+		for _, generated := range []string{strings.TrimSuffix(path, filepath.Ext(path)) + ".xlsx", path + ".xlsx", path + ".converted"} {
+			if _, err := os.Stat(generated); !os.IsNotExist(err) {
+				t.Fatalf("建立索引后发现中间产物 %s: %v", generated, err)
+			}
 		}
-	}
-	if err := fs.ConvertDirectory(root); err != nil {
-		t.Fatal(err)
 	}
 	if err := is.IndexDirectory(root, true); err != nil {
 		t.Fatal(err)
@@ -557,6 +552,10 @@ func TestRebuildRefreshesChangedXLSAndSkipsStaleConversion(t *testing.T) {
 			t.Fatalf("%s 命中 %d，预期 %d：%v", keyword, hits, expected, err)
 		}
 	}
+	// 模拟升级前导入留下的转换产物和版本标记。
+	if err := fs.ConvertDirectory(root); err != nil {
+		t.Fatal(err)
+	}
 	fs.ProcessDirectory(root, false)
 	expectHits("张三", 1)
 	expectHits("赵七", 0)
@@ -569,9 +568,9 @@ func TestRebuildRefreshesChangedXLSAndSkipsStaleConversion(t *testing.T) {
 	expectHits("张三", 0)
 	expectHits("赵七", 1)
 	if service.ConvertedFile(source) != converted {
-		t.Fatal("重新转换生成了重复文件")
+		t.Fatal("重新整理改变了旧转换产物路径")
 	}
-	// 旧版标记只含文件名，也必须重新验证源文件。
+	// 旧版标记只含文件名，同样用于识别旧转换产物。
 	write(source+".converted", []byte(filepath.Base(converted)))
 	write(source, oldBIFF)
 	fs.ProcessDirectory(root, true)

@@ -143,7 +143,7 @@ func archive(files map[string][]byte) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-func samples() ([]byte, error) {
+func sampleXLS() ([]byte, error) {
 	compressed, err := base64.StdEncoding.DecodeString(fixtureBase64)
 	if err != nil {
 		return nil, err
@@ -152,11 +152,11 @@ func samples() ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("缺少构建时注入的合成 XLS 样本：%w", err)
 	}
-	xls, err := io.ReadAll(reader)
-	reader.Close()
-	if err != nil {
-		return nil, err
-	}
+	defer reader.Close()
+	return io.ReadAll(reader)
+}
+
+func samples(xls []byte) ([]byte, error) {
 	xlsx, err := archive(map[string][]byte{
 		"[Content_Types].xml":        []byte(`<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`),
 		"_rels/.rels":                []byte(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`),
@@ -212,7 +212,11 @@ func verify(program string, report *receipt) (err error) {
 		}
 	}
 	check("页面与内嵌资源可访问")
-	zipData, err := samples()
+	xls, err := sampleXLS()
+	if err != nil {
+		return err
+	}
+	zipData, err := samples(xls)
 	if err != nil {
 		return err
 	}
@@ -261,7 +265,7 @@ func verify(program string, report *receipt) (err error) {
 	if status.IndexedFiles != 2 || status.Job.Level != "warning" {
 		return fmt.Errorf("正常文件或跳过计数异常：%+v", status)
 	}
-	check("递归 ZIP、真实 BIFF XLS 转换与坏文件跳过")
+	check("递归 ZIP、真实 BIFF XLS 直接索引与坏文件跳过")
 	search := func() error {
 		data, err := request("POST", s.address+"/api/search", "application/json", strings.NewReader(`{"query":"WIN7-VERIFY-001\n001234"}`))
 		if err != nil {
@@ -279,13 +283,17 @@ func verify(program string, report *receipt) (err error) {
 		if results.TotalHits != 2 || len(results.Results["WIN7-VERIFY-001"]) != 1 || len(results.Results["001234"]) != 1 {
 			return fmt.Errorf("查询结果异常：%s", data)
 		}
-		for _, rows := range results.Results {
+		for query, rows := range results.Results {
 			path := rows[0].FilePath
 			if !strings.Contains(path, "资料") && !strings.Contains(path, "旧版") {
 				return fmt.Errorf("来源路径缺失：%s", path)
 			}
-			if content, err := request("GET", s.address+"/api/download?path="+url.QueryEscape(path), "", nil); err != nil || len(content) == 0 {
+			content, err := request("GET", s.address+"/api/download?path="+url.QueryEscape(path), "", nil)
+			if err != nil || len(content) == 0 {
 				return fmt.Errorf("下载来源文件失败：%v", err)
+			}
+			if query == "001234" && (!strings.EqualFold(filepath.Ext(path), ".xls") || !bytes.Equal(content, xls)) {
+				return fmt.Errorf("旧版表搜索没有返回上传的 XLS 原件：%s", path)
 			}
 		}
 		return nil

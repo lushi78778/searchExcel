@@ -14,6 +14,7 @@ import (
 	"github.com/xuri/excelize/v2"
 
 	"github.com/lushi78778/searchExcel/src/sse"
+	"github.com/lushi78778/searchExcel/src/xlsimport"
 )
 
 type IndexerService struct {
@@ -35,21 +36,27 @@ func (s *IndexerService) SetContext(ctx context.Context) {
 	s.ctx = ctx
 }
 
-// IndexDirectory 并发流式读取目录下的 .xlsx 文件并在单个数据库事务中写入索引。
+// IndexDirectory 并发读取目录下的 XLS 和 XLSX 文件并在单个数据库事务中写入索引。
 func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
-	return s.indexDirectory(dir, rebuild, nil, nil, 0, s.worker)
+	return s.indexDirectory(dir, rebuild, nil, 0, s.worker)
 }
 
-func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string, stale map[string]bool, priorSkipped int, worker fileWorker) error {
+func indexableWorkbook(path string) bool {
+	ext := filepath.Ext(path)
+	return strings.EqualFold(ext, ".xlsx") || strings.EqualFold(ext, ".xls")
+}
+
+func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string, priorSkipped int, worker fileWorker) error {
 	dir = canonicalIndexPath(dir)
 	var paths []string
 	seen := map[string]bool{}
+	generated := map[string]bool{}
 	add := func(path string) {
-		if !strings.EqualFold(filepath.Ext(path), ".xlsx") {
+		if !indexableWorkbook(path) {
 			return
 		}
 		path = canonicalIndexPath(path)
-		if !seen[path] && !stale[path] {
+		if !seen[path] {
 			seen[path] = true
 			paths = append(paths, path)
 		}
@@ -59,7 +66,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 	}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if path != dir && (d == nil || !d.IsDir()) && fileUnavailable(err) && strings.EqualFold(filepath.Ext(path), ".xlsx") {
+			if path != dir && (d == nil || !d.IsDir()) && fileUnavailable(err) && indexableWorkbook(path) {
 				add(path)
 				return nil
 			}
@@ -68,7 +75,12 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 		if d.IsDir() && (d.Name() == "__MACOSX" || strings.HasPrefix(d.Name(), ".")) && path != dir {
 			return filepath.SkipDir
 		}
-		if !d.IsDir() && !strings.HasPrefix(d.Name(), "~$") && !strings.HasPrefix(d.Name(), "._") && !strings.HasPrefix(d.Name(), ".xls-import-") && strings.EqualFold(filepath.Ext(path), ".xlsx") {
+		if !d.IsDir() && !strings.HasPrefix(d.Name(), "~$") && !strings.HasPrefix(d.Name(), "._") && !strings.HasPrefix(d.Name(), ".xls-import-") {
+			if source, marked := strings.CutSuffix(path, ".converted"); marked && strings.EqualFold(filepath.Ext(source), ".xls") {
+				if target := ConvertedFile(source); target != "" {
+					generated[canonicalIndexPath(target)] = true
+				}
+			}
 			add(path)
 		}
 		return nil
@@ -76,6 +88,13 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 	if err != nil {
 		return fmt.Errorf("无法读取文件目录，请检查目录权限：%w", err)
 	}
+	kept := paths[:0]
+	for _, path := range paths {
+		if !generated[path] {
+			kept = append(kept, path)
+		}
+	}
+	paths = kept
 	if len(paths) == 0 && !rebuild && priorSkipped == 0 {
 		return fmt.Errorf("没有找到可读取的 Excel 文件，请上传包含 Excel 的 ZIP")
 	}
@@ -264,18 +283,25 @@ func readFile(ctx context.Context, worker fileWorker, path string, emit func(ind
 	if worker.executable == "" {
 		return readIndexFile(ctx, path, "", emit)
 	}
-	work, err := os.MkdirTemp("", "searchExcel-index-")
-	if err != nil {
-		return &workerSetupError{cause: fmt.Errorf("无法创建索引临时目录：%w", err)}
+	var work string
+	if strings.EqualFold(filepath.Ext(path), ".xlsx") {
+		var err error
+		work, err = os.MkdirTemp("", "searchExcel-index-")
+		if err != nil {
+			return &workerSetupError{cause: fmt.Errorf("无法创建索引临时目录：%w", err)}
+		}
+		defer os.RemoveAll(work)
 	}
-	defer os.RemoveAll(work)
-	_, err = worker.run(ctx, workerRequest{Operation: "index", Source: path, Output: work}, func(frame workerFrame) error {
+	_, err := worker.run(ctx, workerRequest{Operation: "index", Source: path, Output: work}, func(frame workerFrame) error {
 		return emit(indexBatch{path: path, sheet: frame.Sheet, header: frame.Header, rows: frame.Rows})
 	})
 	return err
 }
 
 func readIndexFile(ctx context.Context, path, tempDir string, emit func(indexBatch) error) error {
+	if strings.EqualFold(filepath.Ext(path), ".xls") {
+		return readXLSIndex(ctx, path, emit)
+	}
 	f, err := excelize.OpenFile(path, excelize.Options{UnzipXMLSizeLimit: 8 << 20, UnzipSizeLimit: MaxExpandedBytes, TmpDir: tempDir})
 	if err != nil {
 		return classifyInputError(err)
@@ -283,4 +309,32 @@ func readIndexFile(ctx context.Context, path, tempDir string, emit func(indexBat
 	defer f.Close()
 	_, err = readWorkbook(ctx, path, f, emit)
 	return classifyInputError(err)
+}
+
+func readXLSIndex(ctx context.Context, path string, emit func(indexBatch) error) error {
+	book, err := xlsimport.ReadFile(ctx, path)
+	if err != nil {
+		return classifyInputError(err)
+	}
+	var batches sheetBatches
+	err = book.WalkRows(ctx, func(sheet string, rowNo int, row []string) error {
+		if sheet != batches.batch.sheet {
+			if err := batches.flush(); err != nil {
+				return err
+			}
+			var header []string
+			if rowNo == 1 {
+				header = row
+			}
+			batches = newSheetBatches(path, sheet, header, emit)
+		}
+		if rowNo == 1 {
+			return nil
+		}
+		return batches.add(rowNo, row)
+	})
+	if err != nil {
+		return classifyInputError(err)
+	}
+	return batches.flush()
 }

@@ -58,60 +58,25 @@ func readWorkbook(ctx context.Context, path string, f *excelize.File, emit func(
 			if err != nil {
 				return 0, err
 			}
-			headerJSON, _ := json.Marshal(header)
-			batch := indexBatch{path: path, sheet: sheet, header: string(headerJSON)}
+			batches := newSheetBatches(path, sheet, header, emit)
 			rowNo := 1
-			count := 0
-			keyCount := 0
-			batchBytes := 0
-			flush := func() error {
-				if len(batch.rows) == 0 {
-					return nil
-				}
-				if err := emit(batch); err != nil {
-					return err
-				}
-				batch.rows = nil
-				keyCount = 0
-				batchBytes = 0
-				return nil
-			}
 			for iter.Next() {
 				if err := ctx.Err(); err != nil {
-					return count, err
+					return batches.count, err
 				}
 				rowNo++
 				cells, err := iter.Columns()
 				if err != nil {
-					return count, err
+					return batches.count, err
 				}
-				keys := make([]string, 0, len(cells))
-				seen := make(map[string]bool, len(cells))
-				for _, cell := range cells {
-					key := strings.TrimSpace(cell)
-					if key != "" && !seen[key] {
-						seen[key] = true
-						keys = append(keys, key)
-					}
-				}
-				if len(keys) == 0 {
-					continue
-				}
-				data, _ := json.Marshal(cells)
-				batch.rows = append(batch.rows, indexRow{rowNo, data, keys})
-				keyCount += len(keys)
-				batchBytes += len(data)
-				count++
-				if len(batch.rows) >= 128 || keyCount >= 2048 || batchBytes >= 1<<20 {
-					if err = flush(); err != nil {
-						return count, err
-					}
+				if err := batches.add(rowNo, cells); err != nil {
+					return batches.count, err
 				}
 			}
 			if err := iter.Error(); err != nil {
-				return count, err
+				return batches.count, err
 			}
-			return count, flush()
+			return batches.count, batches.flush()
 		}()
 		total += count
 		if readErr != nil {
@@ -119,6 +84,53 @@ func readWorkbook(ctx context.Context, path string, f *excelize.File, emit func(
 		}
 	}
 	return total, nil
+}
+
+type sheetBatches struct {
+	batch                       indexBatch
+	emit                        func(indexBatch) error
+	count, keyCount, batchBytes int
+}
+
+func newSheetBatches(path, sheet string, header []string, emit func(indexBatch) error) sheetBatches {
+	headerJSON, _ := json.Marshal(header)
+	return sheetBatches{batch: indexBatch{path: path, sheet: sheet, header: string(headerJSON)}, emit: emit}
+}
+
+func (b *sheetBatches) add(rowNo int, cells []string) error {
+	keys := make([]string, 0, len(cells))
+	seen := make(map[string]bool, len(cells))
+	for _, cell := range cells {
+		key := strings.TrimSpace(cell)
+		if key != "" && !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	data, _ := json.Marshal(cells)
+	b.batch.rows = append(b.batch.rows, indexRow{rowNo, data, keys})
+	b.keyCount += len(keys)
+	b.batchBytes += len(data)
+	b.count++
+	if len(b.batch.rows) >= 128 || b.keyCount >= 2048 || b.batchBytes >= 1<<20 {
+		return b.flush()
+	}
+	return nil
+}
+
+func (b *sheetBatches) flush() error {
+	if len(b.batch.rows) == 0 {
+		return nil
+	}
+	if err := b.emit(b.batch); err != nil {
+		return err
+	}
+	b.batch.rows = nil
+	b.keyCount, b.batchBytes = 0, 0
+	return nil
 }
 
 type indexWriter struct {

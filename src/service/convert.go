@@ -19,18 +19,6 @@ import (
 
 // ConvertDirectory 转换新增或内容变化的 .xls，单个文件不可用或无法解析时跳过并继续。
 func (s *FileService) ConvertDirectory(dir string) error {
-	_, err := s.convertDirectory(dir, nil, s.worker)
-	return err
-}
-
-type conversionBatch struct {
-	outputs []string
-	stale   map[string]bool
-	skipped int
-}
-
-func (s *FileService) convertDirectory(dir string, known []string, worker fileWorker) (conversionBatch, error) {
-	batch := conversionBatch{stale: map[string]bool{}}
 	var paths []string
 	seen := map[string]bool{}
 	add := func(path string) {
@@ -38,10 +26,6 @@ func (s *FileService) convertDirectory(dir string, known []string, worker fileWo
 			seen[path] = true
 			paths = append(paths, path)
 		}
-	}
-	// 保留解压清单中的路径，即使文件已经被删除，也能说明跳过原因。
-	for _, path := range known {
-		add(path)
 	}
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -55,29 +39,24 @@ func (s *FileService) convertDirectory(dir string, known []string, worker fileWo
 			return filepath.SkipDir
 		}
 		if !d.IsDir() && !strings.HasPrefix(d.Name(), "~$") && !strings.HasPrefix(d.Name(), "._") {
-			if source, marker := strings.CutSuffix(path, ".converted"); marker && strings.EqualFold(filepath.Ext(source), ".xls") {
-				if target := ConvertedFile(source); target != "" {
-					batch.stale[canonicalIndexPath(target)] = true
-				}
-			}
 			add(path)
 		}
 		return nil
 	})
 	if err != nil || len(paths) == 0 {
-		return batch, err
+		return err
 	}
 	started := time.Now()
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
 	workers := min(workerCount("CONVERT_WORKERS", 8), len(paths))
 	schedule := newResourceScheduler("CONVERT_WORKERS", 2, 8)
-	worker, stop := worker.reuse(ctx, workers)
+	worker, stop := s.worker.reuse(ctx, workers)
 	defer stop()
 	jobs := make(chan string)
 	type result struct {
-		path, output string
-		err          error
+		path string
+		err  error
 	}
 	results := make(chan result, workers)
 	var wg sync.WaitGroup
@@ -92,10 +71,10 @@ func (s *FileService) convertDirectory(dir string, known []string, worker fileWo
 				if err := schedule.acquire(ctx); err != nil {
 					return
 				}
-				output, err := s.convertGoFile(ctx, worker, path)
+				_, err := s.convertGoFile(ctx, worker, path)
 				schedule.release()
 				select {
-				case results <- result{path, output, err}:
+				case results <- result{path, err}:
 				case <-ctx.Done():
 					return
 				}
@@ -116,7 +95,7 @@ func (s *FileService) convertDirectory(dir string, known []string, worker fileWo
 		}
 	}()
 	go func() { wg.Wait(); close(results) }()
-	completed := 0
+	completed, skipped := 0, 0
 	var firstErr error
 	s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Message: fmt.Sprintf("内置转换（最多 %d 个任务），共 %d 个旧版 Excel…", workers, len(paths))})
 	for result := range results {
@@ -125,31 +104,28 @@ func (s *FileService) convertDirectory(dir string, known []string, worker fileWo
 		}
 		if result.err != nil {
 			if skipFileError(result.err) {
-				batch.skipped++
+				skipped++
 				warnFileSkipped(s.broker, result.path, result.err)
 			} else {
 				firstErr = result.err
 				cancel()
 				continue
 			}
-		} else if result.output != "" {
-			delete(batch.stale, canonicalIndexPath(result.output))
-			batch.outputs = append(batch.outputs, result.output)
 		}
 		completed++
-		s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Processed: completed, Message: fmt.Sprintf("内置转换（最多 %d 个任务）：已检查 %d / %d 个文件，跳过 %d 个，耗时 %.1f 秒", workers, completed, len(paths), batch.skipped, time.Since(started).Seconds())})
+		s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Processed: completed, Message: fmt.Sprintf("内置转换（最多 %d 个任务）：已检查 %d / %d 个文件，跳过 %d 个，耗时 %.1f 秒", workers, completed, len(paths), skipped, time.Since(started).Seconds())})
 	}
-	log.Printf("转换阶段：workers_peak=%d workers_max=%d files=%d skipped=%d elapsed=%.3fs", schedule.peakWorkers(), workers, len(paths), batch.skipped, time.Since(started).Seconds())
+	log.Printf("转换阶段：workers_peak=%d workers_max=%d files=%d skipped=%d elapsed=%.3fs", schedule.peakWorkers(), workers, len(paths), skipped, time.Since(started).Seconds())
 	if firstErr != nil {
-		return batch, firstErr
+		return firstErr
 	}
 	if err := s.ctx.Err(); err != nil {
-		return batch, err
+		return err
 	}
 	if completed != len(paths) {
-		return batch, errors.New("旧版 Excel 转换未全部完成，原文件已保留")
+		return errors.New("旧版 Excel 转换未全部完成，原文件已保留")
 	}
-	return batch, nil
+	return nil
 }
 
 func (s *FileService) convertGoFile(ctx context.Context, worker fileWorker, path string) (string, error) {

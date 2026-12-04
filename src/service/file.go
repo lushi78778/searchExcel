@@ -179,17 +179,15 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 	return s.startJob(dest, false, paths, skipped)
 }
 
-// ProcessDirectory 依次执行旧版 XLS 转换与目录流式索引，失败时将新批次隔离到 .failed。
+// ProcessDirectory 索引目录下的原始表格，失败时将新批次隔离到 .failed。
 func (s *FileService) ProcessDirectory(dir string, rebuild bool, known ...string) {
 	s.processDirectory(dir, rebuild, known, 0)
 }
 
 func (s *FileService) processDirectory(dir string, rebuild bool, known []string, skipped int) {
-	worker, stop := s.worker.reuse(s.ctx, max(workerCount("CONVERT_WORKERS", 8), workerCount("INDEX_WORKERS", 16)))
-	defer stop()
-	conversion, err := s.convertDirectory(dir, known, worker)
-	if err == nil && s.indexer != nil {
-		err = s.indexer.indexDirectory(dir, rebuild, append(known, conversion.outputs...), conversion.stale, skipped+conversion.skipped, worker)
+	var err error
+	if s.indexer != nil {
+		err = s.indexer.indexDirectory(dir, rebuild, known, skipped, s.worker)
 	}
 	if err != nil {
 		if !rebuild && !errors.Is(err, context.Canceled) {

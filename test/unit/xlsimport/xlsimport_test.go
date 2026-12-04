@@ -16,6 +16,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -110,6 +111,74 @@ func TestCompatibilityFixture(t *testing.T) {
 	if err = book.WriteXLSX(context.Background(), output); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("覆盖现有文件：%v", err)
 	}
+}
+
+func TestDirectRowsMatchXLSXDisplayValues(t *testing.T) {
+	ctx := context.Background()
+	check := func(t *testing.T, book *xlsimport.Workbook) {
+		t.Helper()
+		converted := filepath.Join(t.TempDir(), "reference.xlsx")
+		if err := book.WriteXLSX(ctx, converted); err != nil {
+			t.Fatal(err)
+		}
+		file, err := excelize.OpenFile(converted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		want := map[string]map[int][]string{}
+		for _, name := range file.GetSheetList() {
+			rows, err := file.GetRows(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want[name] = map[int][]string{}
+			for i, row := range rows {
+				if len(row) != 0 {
+					want[name][i+1] = row
+				}
+			}
+		}
+		if err := book.WalkRows(ctx, func(sheet string, n int, row []string) error {
+			expected := want[sheet][n]
+			if !slices.Equal(row, expected) {
+				return fmt.Errorf("%s row %d: got %s want %s", sheet, n, truncate(fmt.Sprint(row)), truncate(fmt.Sprint(expected)))
+			}
+			delete(want[sheet], n)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for name, left := range want {
+			if len(left) != 0 {
+				t.Fatalf("%s lost %d rows", name, len(left))
+			}
+		}
+	}
+	for _, name := range []string{"compat.b64", "cached.b64", "default-password.b64"} {
+		t.Run(name, func(t *testing.T) {
+			book, err := xlsimport.ReadFile(ctx, namedFixture(t, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, book)
+		})
+	}
+	t.Run("sparse and 1904 dates", func(t *testing.T) {
+		check(t, &xlsimport.Workbook{
+			Date1904: true,
+			Formats:  map[uint16]string{140: "yyyy-mm-dd hh:mm:ss"},
+			Sheets: []xlsimport.Sheet{{Name: "格式", Cells: []xlsimport.Cell{
+				{Row: 7, Column: 3, Kind: xlsimport.Number, Format: 140, Number: 500.5},
+				{Row: 1, Column: 0, Kind: xlsimport.Number, Format: 140, Number: 1.5},
+				{Row: 1, Column: 2, Kind: xlsimport.Number, Number: 123456789012345.67},
+				{Row: 1, Column: 3, Kind: xlsimport.Boolean, Bool: true},
+				{Row: 1, Column: 4, Kind: xlsimport.Text, Text: "多行\r\n值\x01"},
+				{Row: 3, Column: 0, Kind: xlsimport.Number, Format: 2, Number: 1.125},
+				{Row: 4, Column: 0, Kind: xlsimport.Number, Number: 1.125},
+			}}},
+		})
+	})
 }
 
 func truncate(s string) string {

@@ -73,14 +73,16 @@ func TestFileWorkerHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestConversionAndIndexUseSameWorker(t *testing.T) {
-	t.Setenv("CONVERT_WORKERS", "1")
-	t.Setenv("INDEX_WORKERS", "2")
+func TestXLSAndXLSXUseSameWorker(t *testing.T) {
+	t.Setenv("INDEX_WORKERS", "1")
 	trace := filepath.Join(t.TempDir(), "trace")
 	t.Setenv("SEARCH_EXCEL_TEST_WORKER_TRACE", trace)
 	root := t.TempDir()
 	path := filepath.Join(root, "sample.xls")
 	if err := os.WriteFile(path, []byte("<table><tr><td>编号</td></tr><tr><td>SHARED-POOL</td></tr></table>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "another.xlsx"), workerWorkbook(t, "XLSX-POOL"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ss, err := OpenSearcher(":memory:")
@@ -97,8 +99,8 @@ func TestConversionAndIndexUseSameWorker(t *testing.T) {
 	}
 	data, err := os.ReadFile(trace)
 	fields := strings.Fields(string(data))
-	if err != nil || len(fields) != 4 || fields[0] != "convert" || fields[2] != "index" || fields[1] != fields[3] {
-		t.Fatalf("conversion and indexing must use the same PID: trace=%q err=%v", data, err)
+	if err != nil || len(fields) != 4 || fields[0] != "index" || fields[2] != "index" || fields[1] != fields[3] {
+		t.Fatalf("XLS and XLSX indexing must use the same PID: trace=%q err=%v", data, err)
 	}
 }
 
@@ -135,7 +137,6 @@ func testFileWorker(t *testing.T) fileWorker {
 
 func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 	t.Setenv("EXTRACT_WORKERS", "1")
-	t.Setenv("CONVERT_WORKERS", "1")
 	t.Setenv("INDEX_WORKERS", "1")
 	root := t.TempDir()
 	files := filepath.Join(root, "资料 (合成样本)")
@@ -179,7 +180,7 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 		}
 	}
 	xls := []byte("<html><table><tr><td>编号</td></tr><tr><td>GOOD-XLS</td></tr></table></html>")
-	write("stop-convert.xls", xls)
+	write("stop-index.xls", []byte("<table><tr><td>编号</td></tr><tr><td>PARTIAL-XLS</td></tr></table>"))
 	write("stop-index.xlsx", workerWorkbook(t, "PARTIAL-XLSX"))
 	write("正常.xls", xls)
 	write("正常.xlsx", workerWorkbook(t, "GOOD-XLSX"))
@@ -192,12 +193,12 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 		t.Fatalf("解压后路径数=%d 跳过=%d 错误=%v", len(paths), skipped, err)
 	}
 	fs.processDirectory(files, false, paths, skipped)
-	for key, count := range map[string]uint64{"GOOD-XLS": 1, "GOOD-XLSX": 1, "PARTIAL-XLSX": 0} {
+	for key, count := range map[string]uint64{"GOOD-XLS": 1, "GOOD-XLSX": 1, "PARTIAL-XLSX": 0, "PARTIAL-XLS": 0} {
 		if _, got, err := ss.SearchByID(key); err != nil || got != count {
 			t.Fatalf("%s 命中 %d，预期 %d：%v", key, got, count, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(files, "stop-convert.xlsx")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(files, "stop-index.xls.xlsx")); !os.IsNotExist(err) {
 		t.Fatalf("半成品被发布：%v", err)
 	}
 	if job := broker.Snapshot(); job.Step != "finished" || job.Level != "warning" || !strings.Contains(job.Message, "跳过 2 个") {
@@ -214,7 +215,7 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 		}
 	}
 	log := strings.Join(messages, "\n")
-	for _, name := range []string{"stop-convert.xls", "stop-index.xlsx"} {
+	for _, name := range []string{"stop-index.xls", "stop-index.xlsx"} {
 		if !strings.Contains(log, "已跳过「"+name+"」") || !strings.Contains(log, "子进程中断") {
 			t.Fatalf("缺少中断记录 %s：%s", name, log)
 		}
