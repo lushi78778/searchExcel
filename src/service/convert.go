@@ -149,6 +149,9 @@ func (s *FileService) convertGoFile(ctx context.Context, path string) (string, e
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if s.worker.executable != "" {
+		return s.convertInWorker(ctx, path)
+	}
 	digest, err := xlsDigest(path)
 	if err != nil {
 		return "", goConversionError(path, classifyInputError(err))
@@ -185,6 +188,48 @@ func (s *FileService) convertGoFile(ctx context.Context, path string) (string, e
 	}
 	if err = writeConversionMarker(path, final, digest); err != nil {
 		os.Remove(final)
+		return "", err
+	}
+	return final, nil
+}
+
+func (s *FileService) convertInWorker(ctx context.Context, path string) (string, error) {
+	converted, cachedDigest := convertedFile(path)
+	work, err := os.MkdirTemp(filepath.Dir(path), ".xls-convert-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(work)
+	staged := filepath.Join(work, filepath.Base(path)+".xlsx")
+	result, err := s.worker.run(ctx, "convert", path, []string{staged, cachedDigest}, nil, nil)
+	if err != nil {
+		return "", goConversionError(path, err)
+	}
+	if result.Digest == cachedDigest && converted != "" {
+		return converted, nil
+	}
+	s.publish.Lock()
+	defer s.publish.Unlock()
+	final := converted
+	if final == "" {
+		final = strings.TrimSuffix(path, filepath.Ext(path)) + ".xlsx"
+		if _, err := os.Lstat(final); !errors.Is(err, os.ErrNotExist) {
+			final = path + ".xlsx"
+		}
+		if _, err := os.Lstat(final); !errors.Is(err, os.ErrNotExist) {
+			if err == nil {
+				err = os.ErrExist
+			}
+			return "", fmt.Errorf("转换产物无法写入「%s」：%w", filepath.Base(final), err)
+		}
+	}
+	if err := os.Rename(staged, final); err != nil {
+		return "", err
+	}
+	if err := writeConversionMarker(path, final, result.Digest); err != nil {
+		if converted == "" {
+			_ = os.Remove(final)
+		}
 		return "", err
 	}
 	return final, nil

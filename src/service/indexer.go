@@ -20,6 +20,7 @@ type IndexerService struct {
 	searcher *SearcherService
 	broker   *sse.Broker
 	ctx      context.Context
+	worker   fileWorker
 }
 
 func NewIndexerService(ss *SearcherService, broker ...*sse.Broker) *IndexerService {
@@ -113,21 +114,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 				if ctx.Err() != nil {
 					return
 				}
-				f, openErr := excelize.OpenFile(path, excelize.Options{UnzipXMLSizeLimit: 8 << 20, UnzipSizeLimit: MaxExpandedBytes})
-				if openErr != nil {
-					openErr = classifyInputError(openErr)
-					if skipFileError(openErr) {
-						if emit(indexBatch{path: path, done: true, skipped: true, err: openErr}) != nil {
-							return
-						}
-						continue
-					}
-					_ = emit(indexBatch{path: path, err: fmt.Errorf("无法读取「%s」，请确认文件没有损坏或设置密码；已有索引保持不变", filepath.Base(path))})
-					return
-				}
-				_, readErr := readWorkbook(ctx, path, f, emit)
-				_ = f.Close()
-				readErr = classifyInputError(readErr)
+				readErr := s.readFile(ctx, path, emit)
 				skipped := readErr != nil && skipFileError(readErr)
 				if err := emit(indexBatch{path: path, done: true, skipped: skipped, err: readErr}); err != nil {
 					return
@@ -256,4 +243,29 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 		Level:     level,
 	})
 	return nil
+}
+
+func (s *IndexerService) readFile(ctx context.Context, path string, emit func(indexBatch) error) error {
+	if s.worker.executable == "" {
+		return readIndexFile(ctx, path, "", emit)
+	}
+	work, err := os.MkdirTemp("", "searchExcel-index-")
+	if err != nil {
+		return &workerSetupError{cause: fmt.Errorf("无法创建索引临时目录：%w", err)}
+	}
+	defer os.RemoveAll(work)
+	_, err = s.worker.run(ctx, "index", path, []string{work}, nil, func(frame workerFrame) error {
+		return emit(indexBatch{path: path, sheet: frame.Sheet, header: frame.Header, rows: frame.Rows})
+	})
+	return err
+}
+
+func readIndexFile(ctx context.Context, path, tempDir string, emit func(indexBatch) error) error {
+	f, err := excelize.OpenFile(path, excelize.Options{UnzipXMLSizeLimit: 8 << 20, UnzipSizeLimit: MaxExpandedBytes, TmpDir: tempDir})
+	if err != nil {
+		return classifyInputError(err)
+	}
+	defer f.Close()
+	_, err = readWorkbook(ctx, path, f, emit)
+	return classifyInputError(err)
 }

@@ -22,6 +22,8 @@ type FileService struct {
 	indexer *IndexerService
 	broker  *sse.Broker
 	ctx     context.Context
+	worker  fileWorker
+	publish sync.Mutex
 }
 
 var (
@@ -52,7 +54,15 @@ func (s *FileService) SetContext(ctx context.Context) {
 	s.ctx = ctx
 }
 
-func (s *FileService) startJob(dir string, rebuild bool, known ...string) error {
+// UseFileWorkers must be called before serving requests.
+func (s *FileService) UseFileWorkers(executable string) {
+	s.worker = fileWorker{executable: executable}
+	if s.indexer != nil {
+		s.indexer.worker = s.worker
+	}
+}
+
+func (s *FileService) startJob(dir string, rebuild bool, known []string, skipped int) error {
 	jobsMu.Lock()
 	defer jobsMu.Unlock()
 	if jobsStopping || s.ctx.Err() != nil {
@@ -61,7 +71,7 @@ func (s *FileService) startJob(dir string, rebuild bool, known ...string) error 
 	activeJobs.Add(1)
 	go func() {
 		defer activeJobs.Done()
-		s.ProcessDirectory(dir, rebuild, known...)
+		s.processDirectory(dir, rebuild, known, skipped)
 	}()
 	return nil
 }
@@ -74,7 +84,7 @@ func (s *FileService) RebuildIndex() error {
 	if !s.broker.TryStart("正在重新整理已上传文件，请稍候…") {
 		return ErrBusy
 	}
-	if err := s.startJob(config.Conf.Paths.FilesPath, true); err != nil {
+	if err := s.startJob(config.Conf.Paths.FilesPath, true, nil, 0); err != nil {
 		s.fail(err)
 		return err
 	}
@@ -139,19 +149,23 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 		Step:    "extracting",
 		Message: fmt.Sprintf("正在递归解压（%d 协程），请稍候…", workerCount("EXTRACT_WORKERS", 4, 8)),
 	})
-	paths, err := extractExcelPaths(saved, dest, s.broker)
+	paths, skipped, err := extractExcelPaths(saved, dest, &ArchiveBudget{broker: s.broker, ctx: s.ctx, worker: s.worker})
 	if err != nil {
 		return err
 	}
 	os.Remove(saved)
-	return s.startJob(dest, false, paths...)
+	return s.startJob(dest, false, paths, skipped)
 }
 
 // ProcessDirectory 依次执行旧版 XLS 转换与目录流式索引，失败时将新批次隔离到 .failed。
 func (s *FileService) ProcessDirectory(dir string, rebuild bool, known ...string) {
+	s.processDirectory(dir, rebuild, known, 0)
+}
+
+func (s *FileService) processDirectory(dir string, rebuild bool, known []string, skipped int) {
 	conversion, err := s.convertDirectory(dir, known)
 	if err == nil && s.indexer != nil {
-		err = s.indexer.indexDirectory(dir, rebuild, append(known, conversion.outputs...), conversion.stale, conversion.skipped)
+		err = s.indexer.indexDirectory(dir, rebuild, append(known, conversion.outputs...), conversion.stale, skipped+conversion.skipped)
 	}
 	if err != nil {
 		if !rebuild && !errors.Is(err, context.Canceled) {

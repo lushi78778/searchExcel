@@ -8,7 +8,7 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
-**Windows 兼容预发布：[v2.8.0-rc.2](https://github.com/lushi78778/searchExcel/releases/tag/v2.8.0-rc.2)。同一个 Windows 64 位包面向 Win7 SP1 / Win10 验收。此次升级到带兼容补丁的 Go 1.26.11，仍待目标机器复验。**
+**Windows 兼容预发布：[v2.8.0-rc.3](https://github.com/lushi78778/searchExcel/releases/tag/v2.8.0-rc.3)。同一个 Windows 64 位包面向 Win7 SP1 / Win10 验收，此版将单文件处理与网页服务分到不同进程，仍待目标机器复验。**
 
 ## 第一次使用
 

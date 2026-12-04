@@ -6,7 +6,9 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -37,6 +39,16 @@ func Run(ctx context.Context, configPath string) {
 	indexSvc := service.NewIndexerService(searchSvc, broker)
 	indexSvc.SetContext(ctx)
 	fileSvc := service.NewFileService(indexSvc, broker)
+	if runtime.GOOS == "windows" {
+		executable, err := os.Executable()
+		if err != nil {
+			log.Printf("无法定位文件处理子进程：%v", err)
+			_ = searchSvc.Close()
+			return
+		}
+		fileSvc.UseFileWorkers(executable)
+		log.Printf("网页服务 PID=%d，已启用逐文件处理子进程。", os.Getpid())
+	}
 
 	gin.SetMode(gin.ReleaseMode)
 	engine := gin.Default()

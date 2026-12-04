@@ -41,9 +41,9 @@ func initializeSchema(db *sql.DB) error {
 const clearSQL = `DELETE FROM cell_keys; DELETE FROM excel_rows; DELETE FROM excel_sheets; DELETE FROM records;`
 
 type indexRow struct {
-	number int
-	data   string
-	keys   []string
+	Number int
+	Data   string
+	Keys   []string
 }
 type indexBatch struct {
 	path, sheet, header string
@@ -222,7 +222,7 @@ func (w *indexWriter) write(batch indexBatch) error {
 	}
 	args := make([]any, 0, len(batch.rows)*3)
 	for _, row := range batch.rows {
-		args = append(args, sheetID, row.number, row.data)
+		args = append(args, sheetID, row.Number, row.Data)
 	}
 	query := "INSERT INTO excel_rows(sheet_id,row_number,data_json) VALUES" + strings.TrimSuffix(strings.Repeat("(?,?,?),", len(batch.rows)), ",") + " RETURNING id,row_number"
 	stmt, err := w.prepare(query)
@@ -263,11 +263,11 @@ func (w *indexWriter) write(batch indexBatch) error {
 		return err
 	}
 	for _, row := range batch.rows {
-		id, ok := ids[row.number]
+		id, ok := ids[row.Number]
 		if !ok {
 			return fmt.Errorf("行索引写入不完整")
 		}
-		for _, key := range row.keys {
+		for _, key := range row.Keys {
 			args = append(args, key, id)
 			if len(args) >= 512 {
 				if err = flush(); err != nil {

@@ -2,12 +2,15 @@ package service
 
 import (
 	"archive/zip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -31,25 +34,34 @@ type ArchiveBudget struct {
 	Archives int
 	paths    []string
 	broker   *sse.Broker
+	ctx      context.Context
+	worker   fileWorker
+	blocked  map[string]bool
+	publish  sync.Mutex
 }
 
 func ExtractExcel(path, dest string, broker *sse.Broker) error {
-	_, err := extractExcelPaths(path, dest, broker)
+	_, _, err := extractExcelPaths(path, dest, &ArchiveBudget{broker: broker})
 	return err
 }
 
-func extractExcelPaths(path, dest string, broker *sse.Broker) ([]string, error) {
-	budget := &ArchiveBudget{broker: broker}
+func extractExcelPaths(path, dest string, budget *ArchiveBudget) ([]string, int, error) {
 	if err := ExtractArchive(path, dest, budget, 0); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if budget.Excel == 0 {
-		return nil, errors.New("压缩包及其子文件夹、内嵌 ZIP 中没有 Excel 文件，请确认包含 .xlsx 或 .xls")
+	if budget.Excel == 0 && len(budget.blocked) == 0 {
+		return nil, 0, errors.New("压缩包及其子文件夹、内嵌 ZIP 中没有 Excel 文件，请确认包含 .xlsx 或 .xls")
 	}
-	if broker != nil {
-		broker.Log("info", fmt.Sprintf("已递归检查 %d 个压缩包，找到 %d 个 Excel，跳过 %d 个其他文件", budget.Archives, budget.Excel, budget.Skipped))
+	paths := budget.paths[:0]
+	for _, path := range budget.paths {
+		if !budget.blocked[path] {
+			paths = append(paths, path)
+		}
 	}
-	return budget.paths, nil
+	if len(budget.blocked) == 0 && budget.broker != nil {
+		budget.broker.Log("info", fmt.Sprintf("已递归检查 %d 个压缩包，找到 %d 个 Excel，跳过 %d 个其他文件", budget.Archives, budget.Excel, budget.Skipped))
+	}
+	return paths, len(budget.blocked), nil
 }
 
 func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
@@ -67,13 +79,30 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 	budget.Archives++
 
 	workers := workerCount("EXTRACT_WORKERS", 4, 8)
-	results := make(chan error, workers)
+	type extractionResult struct {
+		path string
+		skip bool
+		err  error
+	}
+	results := make(chan extractionResult, workers)
 	pending := 0
+	collect := func() error {
+		result := <-results
+		pending--
+		if result.skip {
+			if budget.blocked == nil {
+				budget.blocked = make(map[string]bool)
+			}
+			budget.blocked[result.path] = true
+			warnFileSkipped(budget.broker, result.path, result.err)
+			return nil
+		}
+		return result.err
+	}
 	drain := func() error {
 		var first error
 		for pending > 0 {
-			err := <-results
-			pending--
+			err := collect()
 			if first == nil {
 				first = err
 			}
@@ -121,26 +150,26 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 			return fmt.Errorf("无法创建解压目录：%w", err)
 		}
 		if pending == workers {
-			err := <-results
-			pending--
-			if err != nil {
+			if err := collect(); err != nil {
 				return err
 			}
 		}
 		pending++
 		go func(f *zip.File, target, ext string) {
-			err := extractEntry(f, target)
-			if (ext == ".xls" || ext == ".xlsx") && fileUnavailable(err) {
-				warnFileSkipped(budget.broker, target, err)
-				// 清理未完成的输出；路径仍留在解压清单，由后续阶段说明跳过原因。
-				os.Remove(target)
-				err = nil
+			err := budget.extractEntry(f, target)
+			var interrupted *workerInterrupted
+			skip := errors.As(err, &interrupted) || (ext != ".zip" && skipFileError(err))
+			if skip && budget.worker.executable == "" {
+				_ = os.Remove(target)
 			}
-			results <- err
+			results <- extractionResult{path: target, skip: skip, err: err}
 		}(f, target, ext)
 		if ext == ".zip" {
 			if err = drain(); err != nil {
 				return err
+			}
+			if budget.blocked[target] {
+				continue
 			}
 			nested := target + ".解压"
 			if err = os.Mkdir(nested, 0755); err != nil {
@@ -160,22 +189,48 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 	return drain()
 }
 
-func extractEntry(f *zip.File, target string) error {
+func (b *ArchiveBudget) extractEntry(f *zip.File, target string) error {
 	src, err := f.Open()
 	if err != nil {
 		return errors.New("压缩包损坏或已加密，请重新压缩后上传")
 	}
 	defer src.Close()
+	size := int64(f.UncompressedSize64)
+	if b.worker.executable == "" {
+		return copyArchiveEntry(src, target, size)
+	}
+	stage, err := os.MkdirTemp(filepath.Dir(target), ".unpack-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	staged := filepath.Join(stage, filepath.Base(target))
+	_, err = b.worker.run(b.ctx, "extract", staged, []string{strconv.FormatInt(size, 10)}, io.LimitReader(src, size+1), nil)
+	if err != nil {
+		return err
+	}
+	b.publish.Lock()
+	defer b.publish.Unlock()
+	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			err = os.ErrExist
+		}
+		return fmt.Errorf("压缩包中存在重名路径或文件无法保存：%w", err)
+	}
+	return os.Rename(staged, target)
+}
+
+func copyArchiveEntry(src io.Reader, target string, size int64) error {
 	dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		return fmt.Errorf("压缩包中存在重名路径或文件无法保存：%w", err)
 	}
-	n, copyErr := io.CopyBuffer(dst, io.LimitReader(src, int64(f.UncompressedSize64)+1), make([]byte, 256<<10))
+	n, copyErr := io.CopyBuffer(dst, io.LimitReader(src, size+1), make([]byte, 256<<10))
 	closeErr := dst.Close()
 	if copyErr != nil {
 		return fmt.Errorf("解压文件失败：%w", copyErr)
 	}
-	if n != int64(f.UncompressedSize64) {
+	if n != size {
 		return errors.New("解压失败，压缩包损坏或文件长度异常，请重新压缩后上传")
 	}
 	if closeErr != nil {
