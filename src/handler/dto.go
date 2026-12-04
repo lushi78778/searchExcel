@@ -15,6 +15,7 @@ type SearchRequest struct {
 type SearchResultItem struct {
 	FilePath  string   `json:"file_path"`
 	SheetName string   `json:"sheet_name"`
+	RowNumber int      `json:"row_number,omitempty"`
 	Header    []string `json:"header"`
 	DataRow   []string `json:"data_row"`
 }

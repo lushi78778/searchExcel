@@ -63,17 +63,32 @@ func (s *FileService) UseFileWorkers(executable string) {
 }
 
 func (s *FileService) startJob(dir string, rebuild bool, known []string, skipped int) error {
-	jobsMu.Lock()
-	defer jobsMu.Unlock()
-	if jobsStopping || s.ctx.Err() != nil {
-		return context.Canceled
+	if err := s.enterJob(); err != nil {
+		return err
 	}
-	activeJobs.Add(1)
 	go func() {
 		defer activeJobs.Done()
 		s.processDirectory(dir, rebuild, known, skipped)
 	}()
 	return nil
+}
+
+func (s *FileService) enterJob() error {
+	return EnterJob(s.ctx)
+}
+
+func EnterJob(ctx context.Context) error {
+	jobsMu.Lock()
+	defer jobsMu.Unlock()
+	if jobsStopping || (ctx != nil && ctx.Err() != nil) {
+		return context.Canceled
+	}
+	activeJobs.Add(1)
+	return nil
+}
+
+func LeaveJob() {
+	activeJobs.Done()
 }
 
 func (s *FileService) fail(err error) {
@@ -112,6 +127,10 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 			s.fail(err)
 		}
 	}()
+	if err = s.enterJob(); err != nil {
+		return err
+	}
+	defer activeJobs.Done()
 	root := config.Conf.Paths.FilesPath
 	if err = os.MkdirAll(root, 0755); err != nil {
 		return fmt.Errorf("资料目录无法写入，请将程序解压到有写入权限的目录后重试：%w", err)
@@ -143,6 +162,9 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 	}
 	if closeErr != nil {
 		return closeErr
+	}
+	if copied > MaxUploadBytes {
+		return errors.New("文件超过 512 MB，请拆分后再上传")
 	}
 	log.Printf("接收导入：批次=%q 文件=%q 字节=%d", filepath.Base(dest), name, copied)
 	s.broker.Notify(sse.ProgressUpdate{

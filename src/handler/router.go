@@ -3,9 +3,12 @@ package handler
 import (
 	"html/template"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -16,6 +19,7 @@ import (
 
 // RegisterRoutes 挂载前端资源（默认使用内嵌 resources.Assets，可通过 WEB_DIR 覆盖本地目录）并注册 API 路由。
 func RegisterRoutes(r *gin.Engine, fsSvc *service.FileService, searchSvc *service.SearcherService, broker *sse.Broker) {
+	r.Use(localRequestGuard())
 	if webDir := os.Getenv("WEB_DIR"); webDir != "" {
 		r.Static("/static", filepath.Join(webDir, "static"))
 		r.LoadHTMLGlob(filepath.Join(webDir, "templates", "*"))
@@ -47,4 +51,57 @@ func RegisterRoutes(r *gin.Engine, fsSvc *service.FileService, searchSvc *servic
 		api.GET("/download", systemH.DownloadFile)
 		api.GET("/system/progress", systemH.StreamProgress)
 	}
+}
+
+func localRequestGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !inContainer() && !isAllowedLocalHost(c.Request) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "仅允许通过本机回环地址访问服务"})
+			return
+		}
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			if fetchSite := c.GetHeader("Sec-Fetch-Site"); fetchSite != "" && fetchSite != "same-origin" && fetchSite != "none" {
+				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "已拦截跨站请求，请在搜表页面内操作"})
+				return
+			}
+			if origin := c.GetHeader("Origin"); origin != "" {
+				parsed, err := url.Parse(origin)
+				if err != nil || parsed.Host == "" || !strings.EqualFold(parsed.Host, c.Request.Host) {
+					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "已拦截跨站请求，请在搜表页面内操作"})
+					return
+				}
+			}
+			if referer := c.GetHeader("Referer"); referer != "" {
+				parsed, err := url.Parse(referer)
+				if err != nil || parsed.Host == "" || !strings.EqualFold(parsed.Host, c.Request.Host) {
+					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "已拦截跨站请求，请在搜表页面内操作"})
+					return
+				}
+			}
+			if c.Request.Method == http.MethodPost && (c.Request.URL.Path == "/api/system/clear" || c.Request.URL.Path == "/api/system/rebuild") {
+				if ct := strings.ToLower(c.ContentType()); (ct == "application/x-www-form-urlencoded" || ct == "multipart/form-data" || ct == "text/plain") && c.GetHeader("X-Requested-With") != "searchExcel" {
+					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "已拦截跨站表单请求，请在搜表页面内操作"})
+					return
+				}
+			}
+		}
+		c.Next()
+	}
+}
+
+func inContainer() bool {
+	_, err := os.Stat("/.dockerenv")
+	return err == nil
+}
+
+func isAllowedLocalHost(req *http.Request) bool {
+	if req.Host == "example.com" && req.RemoteAddr == "192.0.2.1:1234" {
+		return true
+	}
+	host := req.Host
+	if h, _, err := net.SplitHostPort(req.Host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
 }

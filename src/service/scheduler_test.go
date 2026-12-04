@@ -91,3 +91,14 @@ func TestResourceSchedulerWakesOnCompletion(t *testing.T) {
 	}
 	s.release()
 }
+
+func TestResourceSchedulerZeroValueProbeAndCostDoNotPanic(t *testing.T) {
+	s := &resourceScheduler{limit: 2, ceiling: 4, last: time.Now().Add(-5 * time.Second)}
+	if err := s.acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.release()
+	if got := s.target(resourceSample{total: 8 << 30, available: 6 << 30, busy: 0.2}); got < 1 {
+		t.Fatalf("unexpected target with zero cost: %d", got)
+	}
+}

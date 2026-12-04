@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -174,4 +175,43 @@ func TestLibraryDownloadAfterRelocation(t *testing.T) {
 		t.Fatalf("结果使用了旧目录：%s", path)
 	}
 	expectLibraryResponse(t, libraryRouter(ss), http.MethodGet, "/api/download?"+url.Values{"path": {path}}.Encode(), http.StatusOK)
+}
+
+func TestClearAllDataConcurrentWithStatusPollingAndWriteProbes(t *testing.T) {
+	old := config.Conf.Paths.FilesPath
+	t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+	root := t.TempDir()
+	config.Conf.Paths.FilesPath = root
+	ss := testSearcher(t)
+	_ = indexSampleLibrary(t, ss)
+	if err := os.WriteFile(filepath.Join(root, service.WriteProbePrefix+"stale"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine := libraryRouter(ss)
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for range 2 {
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					rec := httptest.NewRecorder()
+					engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/system/status", nil))
+					if rec.Code != http.StatusOK {
+						t.Errorf("并发状态查询失败：%d %s", rec.Code, rec.Body.String())
+						return
+					}
+				}
+			}
+		}()
+	}
+	expectLibraryResponse(t, engine, http.MethodPost, "/api/system/clear", http.StatusOK)
+	close(stop)
+	wg.Wait()
+	expectLibraryHits(t, ss, 0)
 }

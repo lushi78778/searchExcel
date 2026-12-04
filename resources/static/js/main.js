@@ -8,6 +8,7 @@ document.addEventListener("DOMContentLoaded", () => {
     searching = false,
     lastJob,
     lastMessage = "",
+    lastLogSeq = 0,
     resultGroups = [],
     resultPage = 1,
     resultPageCount = 1,
@@ -31,15 +32,15 @@ document.addEventListener("DOMContentLoaded", () => {
     $("clearButton").disabled = busy;
     $("searchButton").disabled = searching || uploading || running;
   }
-  function log(message, type = "") {
+  function log(message, type = "", timeText = "") {
     const box = $("logContainer");
     if (box.firstElementChild?.className === "muted") box.replaceChildren();
     const row = document.createElement("p");
     row.className = type;
-    row.textContent =
-      new Date().toLocaleTimeString("zh-CN", { hour12: false }) +
-      " · " +
-      message;
+    const stamp =
+      timeText ||
+      new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    row.textContent = stamp + " · " + message;
     box.append(row);
     while (box.children.length > 150) box.firstElementChild.remove();
     if (box.offsetParent !== null) box.scrollTop = box.scrollHeight;
@@ -56,7 +57,8 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       let response;
       try {
-        response = await fetch(url, { ...options, signal: controller.signal });
+        const headers = { "X-Requested-With": "searchExcel", ...(options.headers || {}) };
+        response = await fetch(url, { ...options, headers, signal: controller.signal });
       } catch {
         throw new Error(
           timedOut
@@ -112,9 +114,15 @@ document.addEventListener("DOMContentLoaded", () => {
             ? job.level === "warning" ? "warning" : "success"
             : "",
       );
-      if (job.message && job.message !== lastMessage) {
+      const isLoggable =
+        !!job.level ||
+        job.step === "preparing" ||
+        job.step === "finished" ||
+        job.step === "error";
+      if (isLoggable && job.message && job.message !== lastMessage && (!job.updated || job.updated > lastLogSeq)) {
         log(job.message, job.step === "error" ? "error" : job.level === "warning" ? "warning" : "");
         lastMessage = job.message;
+        if (job.updated) lastLogSeq = job.updated;
       }
     }
     lock();
@@ -139,6 +147,19 @@ document.addEventListener("DOMContentLoaded", () => {
         );
       $("environmentHint").hidden = hints.length === 0;
       $("environmentHint").textContent = hints.join(" ");
+      if (Array.isArray(data.logs)) {
+        for (const entry of data.logs) {
+          if ((entry.seq || 0) > lastLogSeq && entry.message) {
+            log(
+              entry.message,
+              entry.level === "error" ? "error" : entry.level === "warning" ? "warning" : "",
+              entry.time,
+            );
+            lastMessage = entry.message;
+            lastLogSeq = entry.seq;
+          }
+        }
+      }
       if ((data.job.updated || 0) < (lastJob?.updated || 0)) return;
       if (!data.job.running)
         lastStats = data.indexed_files
@@ -278,10 +299,13 @@ document.addEventListener("DOMContentLoaded", () => {
         name.title = item.file_path;
         const sheet = document.createElement("span");
         sheet.className = "muted";
-        sheet.textContent = "工作表：" + item.sheet_name;
+        sheet.textContent =
+          "工作表：" +
+          item.sheet_name +
+          (item.row_number ? " · 第 " + item.row_number + " 行" : "");
         const link = document.createElement("a");
         link.href = "/api/download?path=" + encodeURIComponent(item.file_path);
-        link.textContent = "下载原文件 ↓";
+        link.textContent = "下载来源文件 ↓";
         link.setAttribute("download", "");
         source.append(name, sheet, link);
         const path = document.createElement("div");

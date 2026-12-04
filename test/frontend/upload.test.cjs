@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 
 // 执行页面实际脚本，模拟选择、拖拽、状态刷新及断线，不访问用户资料。
-function page(searchResults = { total_hits: 0, results: {} }) {
+function page(searchResults = { total_hits: 0, results: {} }, statusPayload = null) {
   const elements = new Map();
   function element() {
     return {
@@ -43,7 +43,7 @@ function page(searchResults = { total_hits: 0, results: {} }) {
         });
       }
       statusCount++;
-      return response({ writable: true, xls_available: true, indexed_files: 0, job: { running: false } });
+      return response(statusPayload ?? { writable: true, xls_available: true, indexed_files: 0, job: { running: false } });
     },
     window: {}, AbortController, FormData: class { append() {} },
     EventSource: class { constructor() { stream = this; } },
@@ -203,4 +203,28 @@ test("大量结果的导出分批生成并及时恢复按钮", async () => {
   await exporting;
   assert.equal(button.disabled, false);
   assert.equal(p.csv.split("\r\n").length, 121);
+});
+
+test("刷新页面后从状态接口补齐跳过文件记录且不重复追加", async () => {
+  const statusData = {
+    writable: true,
+    xls_available: true,
+    indexed_files: 1,
+    job: { step: "finished", running: false, level: "warning", updated: 103, message: "处理完成：成功 1 个文件，跳过 2 个文件" },
+    logs: [
+      { seq: 101, time: "12:00:01", level: "warning", message: "已跳过「坏表1.xls」：缺少 Workbook 数据流" },
+      { seq: 102, time: "12:00:01", level: "warning", message: "已跳过「坏表2.xlsx」：无法解析表格" },
+      { seq: 103, time: "12:00:02", level: "warning", message: "处理完成：成功 1 个文件，跳过 2 个文件" },
+    ],
+  };
+  const p = page({ total_hits: 0, results: {} }, statusData);
+  await tick();
+  const logBox = p.get("logContainer");
+  assert.equal(logBox.children.length, 3);
+  assert.match(logBox.children[0].textContent, /坏表1\.xls/);
+  assert.match(logBox.children[1].textContent, /坏表2\.xlsx/);
+  p.stream.onmessage({ data: JSON.stringify(statusData.job) });
+  p.stream.onerror();
+  await tick();
+  assert.equal(logBox.children.length, 3);
 });

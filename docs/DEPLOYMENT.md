@@ -54,7 +54,7 @@ docker compose up -d --build --wait
 
 这些版本是当前仓库中的构建默认值，不表示外部镜像源始终可用。运行镜像只携带 Go 程序与许可源码，不安装 LibreOffice、Office、字体组件或 C/C++ 转换工具。
 
-降低并发的示例：
+Compose 默认启用按容器与主机资源的自动并发调度；如需手动固定并发，可显式设置环境变量：
 
 ```bash
 EXTRACT_WORKERS=2 INDEX_WORKERS=2 CONVERT_WORKERS=1 docker compose up -d --wait

@@ -27,6 +27,10 @@ type SystemHandler struct {
 	statsValid    bool
 	statsFiles    int
 	statsKeys     int
+	writableMu    sync.Mutex
+	writablePath  string
+	writableVal   bool
+	writableHint  string
 }
 
 func NewSystemHandler(fs *service.FileService, ss *service.SearcherService, broker *sse.Broker) *SystemHandler {
@@ -37,7 +41,7 @@ func (h *SystemHandler) StreamProgress(c *gin.Context) {
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
 	c.Header("X-Accel-Buffering", "no")
-	client := make(chan string, 16)
+	client := make(chan string, 256)
 	h.broker.AddClient(client)
 	defer h.broker.RemoveClient(client)
 	c.Writer.Flush()
@@ -81,25 +85,40 @@ func (h *SystemHandler) Status(c *gin.Context) {
 		files, keys = h.statsFiles, h.statsKeys
 		h.statsMu.Unlock()
 	}
-	writable := true
-	hint := ""
-	probe, err := os.CreateTemp(config.Conf.Paths.FilesPath, ".权限检查-")
-	if err != nil {
-		writable = false
-		hint = "资料目录不可写，请将程序移到有写入权限的目录，或检查资料目录权限"
-	} else {
-		name := probe.Name()
-		probe.Close()
-		os.Remove(name)
-	}
+	writable, hint := h.checkWritable(job.Running)
 	c.JSON(http.StatusOK, gin.H{
 		"job":            job,
+		"logs":           h.broker.Logs(),
 		"indexed_files":  files,
 		"indexed_values": keys,
 		"writable":       writable,
 		"hint":           hint,
 		"xls_available":  true,
 	})
+}
+
+func (h *SystemHandler) checkWritable(running bool) (bool, string) {
+	filesPath := config.Conf.Paths.FilesPath
+	h.writableMu.Lock()
+	defer h.writableMu.Unlock()
+	// 任务运行（尤其是清空、解压、整理）期间不在资料目录创建探测文件，避免并发文件移动冲突。
+	if running {
+		if h.writablePath == filesPath {
+			return h.writableVal, h.writableHint
+		}
+		return true, ""
+	}
+	probe, err := os.CreateTemp(filesPath, service.WriteProbePrefix)
+	if err != nil {
+		h.writablePath, h.writableVal = filesPath, false
+		h.writableHint = "资料目录不可写，请将程序移到有写入权限的目录，或检查资料目录权限"
+		return false, h.writableHint
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	h.writablePath, h.writableVal, h.writableHint = filesPath, true, ""
+	return true, ""
 }
 
 func (h *SystemHandler) DownloadFile(c *gin.Context) {
@@ -151,6 +170,11 @@ func (h *SystemHandler) ClearAllData(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": service.ErrBusy.Error()})
 		return
 	}
+	if err := service.EnterJob(nil); err != nil {
+		h.finishError(c, err)
+		return
+	}
+	defer service.LeaveJob()
 	if err := h.searchService.ClearLibrary(); err != nil {
 		h.finishError(c, err)
 		return

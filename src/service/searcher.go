@@ -14,9 +14,12 @@ import (
 	"github.com/lushi78778/searchExcel/src/config"
 )
 
+var ErrTooManyQueries = errors.New("一次最多搜索 100 个不同关键词，请分批查询")
+
 type SearchResult struct {
 	FilePath  string
 	SheetName string
+	RowNumber int
 	Header    []string
 	DataRow   []string
 }
@@ -53,6 +56,10 @@ func NewSearcherService() *SearcherService {
 }
 
 func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResult, uint64, error) {
+	return s.SearchByIDContext(context.Background(), queryText)
+}
+
+func (s *SearcherService) SearchByIDContext(ctx context.Context, queryText string) (map[string][]SearchResult, uint64, error) {
 	rawQueries := strings.Split(queryText, "\n")
 	var queries []string
 	seen := make(map[string]bool)
@@ -65,19 +72,19 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 	}
 
 	if len(queries) > 100 {
-		return nil, 0, errors.New("一次最多搜索 100 个不同关键词，请分批查询")
+		return nil, 0, ErrTooManyQueries
 	}
 	if len(queries) == 0 {
 		return make(map[string][]SearchResult), 0, nil
 	}
 
-	querySQL := `SELECT file_path,sheet_name,header_row_json,data_row_json FROM (
- SELECT file_path,sheet_name,header_row_json,data_row_json FROM records WHERE identity_code=?
- UNION
- SELECT s.file_path,s.sheet_name,s.header_json,r.data_json FROM cell_keys k
+	querySQL := `SELECT file_path,sheet_name,row_number,header_row_json,data_row_json FROM (
+ SELECT s.file_path,s.sheet_name,r.row_number,s.header_json AS header_row_json,r.data_json AS data_row_json FROM cell_keys k
  JOIN excel_rows r ON r.id=k.row_id JOIN excel_sheets s ON s.id=r.sheet_id WHERE k.value=?
- ) ORDER BY file_path,sheet_name LIMIT 200`
-	stmt, err := s.db.Prepare(querySQL)
+ UNION ALL
+ SELECT DISTINCT file_path,sheet_name,0 AS row_number,header_row_json,data_row_json FROM records WHERE identity_code=?
+ ) ORDER BY file_path,sheet_name,CASE WHEN row_number=0 THEN 1 ELSE 0 END,row_number LIMIT 200`
+	stmt, err := s.db.PrepareContext(ctx, querySQL)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -88,17 +95,19 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 	canonicalPaths := map[string]string{}
 
 	for _, identityCode := range queries {
-		rows, err := stmt.Query(identityCode, identityCode)
+		rows, err := stmt.QueryContext(ctx, identityCode, identityCode)
 		if err != nil {
 			return nil, 0, err
 		}
 
 		var currentQueryResults []SearchResult
-		foundResults := make(map[string]bool)
+		seenRows := make(map[string]bool)
+		seenContent := make(map[string]bool)
 
 		for rows.Next() {
 			var filePath, sheetName, headerJSON, dataRowJSON string
-			if err := rows.Scan(&filePath, &sheetName, &headerJSON, &dataRowJSON); err != nil {
+			var rowNumber int
+			if err := rows.Scan(&filePath, &sheetName, &rowNumber, &headerJSON, &dataRowJSON); err != nil {
 				rows.Close()
 				return nil, 0, err
 			}
@@ -117,18 +126,29 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 				canonicalPaths[filePath] = canonical
 			}
 			filePath = canonical
-			keyJSON, _ := json.Marshal([]any{filePath, sheetName, dataRow})
-			resultKey := string(keyJSON)
-			if foundResults[resultKey] {
-				continue
+			contentJSON, _ := json.Marshal([]any{filePath, sheetName, dataRow})
+			contentKey := string(contentJSON)
+			if rowNumber > 0 {
+				rowJSON, _ := json.Marshal([]any{filePath, sheetName, rowNumber, dataRow})
+				rowKey := string(rowJSON)
+				if seenRows[rowKey] {
+					continue
+				}
+				seenRows[rowKey] = true
+				seenContent[contentKey] = true
+			} else {
+				if seenContent[contentKey] {
+					continue
+				}
+				seenContent[contentKey] = true
 			}
 			currentQueryResults = append(currentQueryResults, SearchResult{
 				FilePath:  filePath,
 				SheetName: sheetName,
+				RowNumber: rowNumber,
 				Header:    header,
 				DataRow:   dataRow,
 			})
-			foundResults[resultKey] = true
 		}
 		rowErr := rows.Err()
 		rows.Close()

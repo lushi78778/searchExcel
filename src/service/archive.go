@@ -48,6 +48,16 @@ func ExtractExcel(path, dest string, broker *sse.Broker) error {
 }
 
 func extractExcelPaths(path, dest string, budget *ArchiveBudget) ([]string, int, error) {
+	baseCtx := budget.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(baseCtx)
+	defer cancel()
+	originalCtx := budget.ctx
+	budget.ctx = ctx
+	defer func() { budget.ctx = originalCtx }()
+
 	original := budget.worker
 	worker, stop := original.reuse(workerCount("EXTRACT_WORKERS", 8))
 	defer func() {
@@ -93,6 +103,7 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	loopCtx, cancelLoop := context.WithCancel(ctx)
 	type extractionResult struct {
 		path  string
 		excel bool
@@ -135,6 +146,7 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 		return first
 	}
 	defer drain()
+	defer cancelLoop()
 
 	for _, f := range r.File {
 		budget.Entries++
@@ -181,14 +193,14 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 		}
 		pending++
 		go func(f *zip.File, target, ext string) {
-			if err := schedule.acquire(ctx); err != nil {
+			if err := schedule.acquire(loopCtx); err != nil {
 				results <- extractionResult{path: target, err: err}
 				return
 			}
-			err := budget.extractEntry(f, target)
+			err := budget.extractEntry(loopCtx, f, target)
 			schedule.release()
 			var interrupted *workerInterrupted
-			skip := errors.As(err, &interrupted) || (ext != ".zip" && skipFileError(err))
+			skip := errors.As(err, &interrupted) || fileUnavailable(err) || (ext != ".zip" && skipFileError(err))
 			if skip && budget.worker.executable == "" {
 				_ = os.Remove(target)
 			}
@@ -219,15 +231,22 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 	return drain()
 }
 
-func (b *ArchiveBudget) extractEntry(f *zip.File, target string) error {
+func (b *ArchiveBudget) extractEntry(ctx context.Context, f *zip.File, target string) error {
 	src, err := f.Open()
 	if err != nil {
 		return errors.New("压缩包损坏或已加密，请重新压缩后上传")
 	}
 	defer src.Close()
+	reader := &contextReader{ctx: ctx, r: src}
 	size := int64(f.UncompressedSize64)
 	if b.worker.executable == "" {
-		return copyArchiveEntry(src, target, size)
+		if err := copyArchiveEntry(reader, target, size); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				_ = os.Remove(target)
+			}
+			return err
+		}
+		return nil
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(target), ".unpack-")
 	if err != nil {
@@ -235,7 +254,7 @@ func (b *ArchiveBudget) extractEntry(f *zip.File, target string) error {
 	}
 	defer os.RemoveAll(stage)
 	staged := filepath.Join(stage, filepath.Base(target))
-	_, err = b.worker.run(b.ctx, workerRequest{Operation: "extract", Source: staged, Size: size}, io.LimitReader(src, size+1), nil)
+	_, err = b.worker.run(b.ctx, workerRequest{Operation: "extract", Source: staged, Size: size}, io.LimitReader(reader, size+1), nil)
 	if err != nil {
 		return err
 	}
@@ -267,4 +286,18 @@ func copyArchiveEntry(src io.Reader, target string, size int64) error {
 		return closeErr
 	}
 	return nil
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (cr *contextReader) Read(p []byte) (int, error) {
+	if cr.ctx != nil {
+		if err := cr.ctx.Err(); err != nil {
+			return 0, err
+		}
+	}
+	return cr.r.Read(p)
 }

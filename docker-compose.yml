@@ -12,9 +12,9 @@ services:
       - "127.0.0.1::8080"
     environment:
       TZ: Asia/Shanghai
-      EXTRACT_WORKERS: ${EXTRACT_WORKERS:-4}
-      INDEX_WORKERS: ${INDEX_WORKERS:-4}
-      CONVERT_WORKERS: ${CONVERT_WORKERS:-2}
+      EXTRACT_WORKERS: ${EXTRACT_WORKERS:-}
+      INDEX_WORKERS: ${INDEX_WORKERS:-}
+      CONVERT_WORKERS: ${CONVERT_WORKERS:-}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
       interval: 15s

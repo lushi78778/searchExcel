@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -106,5 +108,96 @@ func TestConfiguredUploadDirectoryDownload(t *testing.T) {
 				t.Fatalf("索引未保存完整路径：%s", path)
 			}
 		})
+	}
+}
+
+func TestLocalRequestGuardBlocksCrossSiteAndDNSRebinding(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	filesDir := t.TempDir()
+	old := config.Conf.Paths.FilesPath
+	config.Conf.Paths.FilesPath = filesDir
+	t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+
+	ss := testSearcher(t)
+	broker := sse.NewBroker()
+	engine := gin.New()
+	handler.RegisterRoutes(engine, service.NewFileService(service.NewIndexerService(ss, broker), broker), ss, broker)
+
+	for _, tc := range []struct {
+		name         string
+		method, path string
+		host         string
+		origin       string
+		referer      string
+		fetchSite    string
+		contentType  string
+		xReqWith     string
+		want         int
+	}{
+		{"同源本机请求允许", http.MethodPost, "/api/system/clear", "127.0.0.1:8080", "http://127.0.0.1:8080", "", "same-origin", "", "searchExcel", http.StatusOK},
+		{"localhost同源允许", http.MethodGet, "/api/system/status", "localhost:8080", "", "", "same-origin", "", "", http.StatusOK},
+		{"DNS重绑定Host拒绝", http.MethodGet, "/api/system/status", "evil.rebind.test:8080", "", "", "", "", "", http.StatusForbidden},
+		{"跨域Origin拒绝清空", http.MethodPost, "/api/system/clear", "127.0.0.1:8080", "https://evil.example", "", "", "", "", http.StatusForbidden},
+		{"null Origin拒绝清空", http.MethodPost, "/api/system/clear", "127.0.0.1:8080", "null", "", "", "", "", http.StatusForbidden},
+		{"跨域Referer拒绝清空", http.MethodPost, "/api/system/clear", "127.0.0.1:8080", "", "http://evil.example/attack.html", "", "", "", http.StatusForbidden},
+		{"无Origin旧浏览器表单拒绝清空", http.MethodPost, "/api/system/clear", "127.0.0.1:8080", "", "", "", "application/x-www-form-urlencoded", "", http.StatusForbidden},
+		{"Sec-Fetch-Site跨站拒绝", http.MethodPost, "/api/system/rebuild", "127.0.0.1:8080", "", "", "cross-site", "", "", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Host = tc.host
+			req.RemoteAddr = "127.0.0.1:54321"
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.referer != "" {
+				req.Header.Set("Referer", tc.referer)
+			}
+			if tc.fetchSite != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.fetchSite)
+			}
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
+			if tc.xReqWith != "" {
+				req.Header.Set("X-Requested-With", tc.xReqWith)
+			}
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("%s: got %d, want %d (%s)", tc.name, rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestSearchKeywordLimitIgnoresBlankAndTrailingLines(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ss := testSearcher(t)
+	broker := sse.NewBroker()
+	engine := gin.New()
+	handler.RegisterRoutes(engine, service.NewFileService(service.NewIndexerService(ss, broker), broker), ss, broker)
+
+	var lines []string
+	for i := 1; i <= 100; i++ {
+		lines = append(lines, "KEY-"+strconv.Itoa(i))
+	}
+	body100 := `{"query":"` + strings.Join(lines, `\n`) + `\n\n"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(body100))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("100 个关键词带末尾空行应允许：%d %s", rec.Code, rec.Body.String())
+	}
+
+	lines = append(lines, "KEY-101")
+	body101 := `{"query":"` + strings.Join(lines, `\n`) + `"}`
+	req = httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(body101))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("101 个关键词应拒绝：%d %s", rec.Code, rec.Body.String())
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,6 +63,7 @@ func (s *resourceScheduler) sample() resourceSample {
 	r := resourceSample{busy: -1}
 	if m, err := mem.VirtualMemory(); err == nil {
 		r.total, r.available = m.Total, m.Available
+		applyCgroupMemory(&r)
 	}
 	if times, err := cpu.Times(false); err == nil && len(times) > 0 {
 		now := times[0]
@@ -94,9 +96,13 @@ func (s *resourceScheduler) target(r resourceSample) int {
 			ceiling = min(ceiling, 2)
 		}
 		reserve := max(uint64(512<<20), r.total/5)
+		cost := s.cost
+		if cost == 0 {
+			cost = 256 << 20
+		}
 		extra := uint64(0)
 		if r.available > reserve {
-			extra = (r.available - reserve) / s.cost
+			extra = (r.available - reserve) / cost
 		}
 		// Available memory excludes current workers; budget only new slots.
 		ceiling = min(ceiling, max(1, s.active+int(extra)))
@@ -126,7 +132,7 @@ func (s *resourceScheduler) refresh(now time.Time) {
 		return
 	}
 	r := resourceSample{busy: -1}
-	if !s.manual {
+	if !s.manual && s.probe != nil {
 		r = s.probe()
 	}
 	n := s.target(r)
@@ -177,4 +183,42 @@ func (s *resourceScheduler) release() {
 		s.changed = make(chan struct{})
 	}
 	s.mu.Unlock()
+}
+
+func applyCgroupMemory(r *resourceSample) {
+	if runtime.GOOS != "linux" || r.total == 0 {
+		return
+	}
+	for _, paths := range [][2]string{
+		{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"},
+		{"/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"},
+	} {
+		limit, ok := readUintFile(paths[0])
+		if !ok || limit == 0 || limit >= r.total {
+			continue
+		}
+		r.total = limit
+		if used, ok := readUintFile(paths[1]); ok {
+			if limit > used {
+				r.available = min(r.available, limit-used)
+			} else {
+				r.available = 0
+			}
+		} else {
+			r.available = min(r.available, limit)
+		}
+		return
+	}
+}
+
+func readUintFile(path string) (uint64, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	val, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return val, true
 }

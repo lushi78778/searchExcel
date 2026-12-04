@@ -587,3 +587,30 @@ func TestBuiltinXLSFailureAndCancellation(t *testing.T) {
 		t.Fatalf("取消未返回错误：%v", err)
 	}
 }
+
+func TestDuplicateRowsInSameSheetPreservedWithRowNumbers(t *testing.T) {
+	ss := testSearcher(t)
+	f := excelize.NewFile()
+	defer f.Close()
+	_ = f.SetSheetRow("Sheet1", "A1", &[]string{"姓名", "部门"})
+	_ = f.SetSheetRow("Sheet1", "A2", &[]string{"张三", "销售部"})
+	_ = f.SetSheetRow("Sheet1", "A5", &[]string{"张三", "销售部"})
+	tx, err := ss.GetDB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ss.IndexExcelFile(tx, "duplicate-rows.xlsx", f); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	results, hits, err := ss.SearchByID("张三")
+	if err != nil || hits != 2 {
+		t.Fatalf("同表不同行相同数据被误合并：hits=%d err=%v", hits, err)
+	}
+	if results["张三"][0].RowNumber != 2 || results["张三"][1].RowNumber != 5 {
+		t.Fatalf("返回行号错误：%+v", results["张三"])
+	}
+}

@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lushi78778/searchExcel/src/config"
 )
 
-const ClearStagingDirectory = ".search-excel-clear"
+const (
+	ClearStagingDirectory = ".search-excel-clear"
+	WriteProbePrefix      = ".权限检查-"
+)
 
 // ClearLibrary 先暂存表格，待数据库提交后再删除。临时目录与原件位于同一个文件系统。
 func (s *SearcherService) ClearLibrary() (err error) {
@@ -54,7 +58,7 @@ func (s *SearcherService) ClearLibrary() (err error) {
 	}()
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == ".keep" || name == ".DS_Store" {
+		if name == ".keep" || name == ".DS_Store" || strings.HasPrefix(name, WriteProbePrefix) {
 			continue
 		}
 		if err := os.Rename(filepath.Join(root, name), filepath.Join(stage, name)); err != nil {

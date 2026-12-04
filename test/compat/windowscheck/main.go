@@ -60,7 +60,7 @@ func start(program, directory string) (*server, error) {
 	// 防止验证进程弹出页面或继承用户的目录、并发配置。
 	for _, item := range os.Environ() {
 		key := strings.ToUpper(strings.SplitN(item, "=", 2)[0])
-		if key != "CI" && key != "CONFIG_PATH" && key != "CONVERT_WORKERS" && key != "INDEX_WORKERS" && key != "UNZIP_WORKERS" {
+		if key != "CI" && key != "CONFIG_PATH" && key != "CONVERT_WORKERS" && key != "INDEX_WORKERS" && key != "EXTRACT_WORKERS" && key != "UNZIP_WORKERS" {
 			command.Env = append(command.Env, item)
 		}
 	}

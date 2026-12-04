@@ -1,8 +1,8 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -23,12 +23,16 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请输入搜索内容，每行一个关键词"})
 		return
 	}
-	if len(req.Query) > 64000 || len(strings.Split(req.Query, "\n")) > 100 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "一次最多搜索 100 行关键词，请分批查询"})
+	if len(req.Query) > 64000 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": service.ErrTooManyQueries.Error()})
 		return
 	}
-	serviceResults, totalHits, err := h.searcher.SearchByID(req.Query)
+	serviceResults, totalHits, err := h.searcher.SearchByIDContext(c.Request.Context(), req.Query)
 	if err != nil {
+		if errors.Is(err, service.ErrTooManyQueries) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "搜索暂时失败，请稍后重试"})
 		return
 	}
@@ -39,6 +43,7 @@ func (h *SearchHandler) Search(c *gin.Context) {
 			items = append(items, SearchResultItem{
 				FilePath:  doc.FilePath,
 				SheetName: doc.SheetName,
+				RowNumber: doc.RowNumber,
 				Header:    doc.Header,
 				DataRow:   doc.DataRow,
 			})
