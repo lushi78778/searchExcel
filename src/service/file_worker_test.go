@@ -25,7 +25,7 @@ func TestFileWorkerHelper(t *testing.T) {
 	if flag < 0 {
 		return
 	}
-	err := serveFileWorker(os.Stdin, os.Stdout, func(req workerRequest, payload io.Reader, encoder *json.Encoder) workerFrame {
+	err := serveFileWorker(os.Stdin, os.Stdout, func(req workerRequest, encoder *json.Encoder) workerFrame {
 		if trace := os.Getenv("SEARCH_EXCEL_TEST_WORKER_TRACE"); trace != "" {
 			file, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 			if err != nil {
@@ -43,13 +43,9 @@ func TestFileWorkerHelper(t *testing.T) {
 			time.Sleep(time.Hour)
 		}
 		if !strings.HasPrefix(filepath.Base(req.Source), "stop-"+req.Operation) {
-			return handleWorkerRequest(req, payload, encoder)
+			return handleWorkerRequest(req, encoder)
 		}
 		switch req.Operation {
-		case "extract":
-			if err := os.WriteFile(req.Source, []byte("partial extraction"), 0600); err != nil {
-				t.Fatal(err)
-			}
 		case "convert":
 			if err := os.WriteFile(req.Output, []byte("partial conversion"), 0600); err != nil {
 				t.Fatal(err)
@@ -111,7 +107,7 @@ func TestCancelRequestInSharedPool(t *testing.T) {
 	defer stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := worker.run(ctx, workerRequest{Operation: "index", Source: "block-index.xlsx"}, nil, func(workerFrame) error {
+	_, err := worker.run(ctx, workerRequest{Operation: "index", Source: "block-index.xlsx"}, func(workerFrame) error {
 		cancel()
 		return nil
 	})
@@ -122,7 +118,7 @@ func TestCancelRequestInSharedPool(t *testing.T) {
 	if err := os.WriteFile(path, workerWorkbook(t, "OK"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = worker.run(context.Background(), workerRequest{Operation: "index", Source: path}, nil, func(workerFrame) error { return nil })
+	_, err = worker.run(context.Background(), workerRequest{Operation: "index", Source: path}, func(workerFrame) error { return nil })
 	if err != nil {
 		t.Fatalf("replacement worker failed: %v", err)
 	}
@@ -183,7 +179,6 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 		}
 	}
 	xls := []byte("<html><table><tr><td>编号</td></tr><tr><td>GOOD-XLS</td></tr></table></html>")
-	write("stop-extract.xlsx", []byte("discard this synthetic entry"))
 	write("stop-convert.xls", xls)
 	write("stop-index.xlsx", workerWorkbook(t, "PARTIAL-XLSX"))
 	write("正常.xls", xls)
@@ -192,8 +187,8 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 		t.Fatal(err)
 	}
 	broker.TryStart("导入合成资料")
-	paths, skipped, err := extractExcelPaths(archive, files, &ArchiveBudget{broker: broker, ctx: context.Background(), worker: worker})
-	if err != nil || skipped != 1 || len(paths) != 4 {
+	paths, skipped, err := extractExcelPaths(archive, files, &ArchiveBudget{broker: broker, ctx: context.Background()})
+	if err != nil || skipped != 0 || len(paths) != 4 {
 		t.Fatalf("解压后路径数=%d 跳过=%d 错误=%v", len(paths), skipped, err)
 	}
 	fs.processDirectory(files, false, paths, skipped)
@@ -202,12 +197,10 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 			t.Fatalf("%s 命中 %d，预期 %d：%v", key, got, count, err)
 		}
 	}
-	for _, name := range []string{"stop-extract.xlsx", "stop-convert.xlsx"} {
-		if _, err := os.Stat(filepath.Join(files, name)); !os.IsNotExist(err) {
-			t.Fatalf("半成品 %s 被发布：%v", name, err)
-		}
+	if _, err := os.Stat(filepath.Join(files, "stop-convert.xlsx")); !os.IsNotExist(err) {
+		t.Fatalf("半成品被发布：%v", err)
 	}
-	if job := broker.Snapshot(); job.Step != "finished" || job.Level != "warning" || !strings.Contains(job.Message, "跳过 3 个") {
+	if job := broker.Snapshot(); job.Step != "finished" || job.Level != "warning" || !strings.Contains(job.Message, "跳过 2 个") {
 		t.Fatalf("导入未带警告完成：%+v", job)
 	}
 	var messages []string
@@ -221,7 +214,7 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 		}
 	}
 	log := strings.Join(messages, "\n")
-	for _, name := range []string{"stop-extract.xlsx", "stop-convert.xls", "stop-index.xlsx"} {
+	for _, name := range []string{"stop-convert.xls", "stop-index.xlsx"} {
 		if !strings.Contains(log, "已跳过「"+name+"」") || !strings.Contains(log, "子进程中断") {
 			t.Fatalf("缺少中断记录 %s：%s", name, log)
 		}
@@ -230,7 +223,7 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 
 func TestUnavailableWorkerIsATaskError(t *testing.T) {
 	worker := fileWorker{executable: filepath.Join(t.TempDir(), "missing-worker.exe")}
-	_, err := worker.run(context.Background(), workerRequest{Operation: "index", Source: "workbook.xlsx"}, nil, nil)
+	_, err := worker.run(context.Background(), workerRequest{Operation: "index", Source: "workbook.xlsx"}, nil)
 	var setup *workerSetupError
 	if !errors.As(err, &setup) || skipFileError(err) {
 		t.Fatalf("子进程无法启动时应报告任务错误：%v", err)
@@ -238,32 +231,34 @@ func TestUnavailableWorkerIsATaskError(t *testing.T) {
 }
 
 func TestWorkerReusesProcessAndRestartsAfterIdleExit(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := fileWorker{executable: executable, prefix: []string{"-test.run=^TestFileWorkerHelper$", "--"}}
-	worker, stop := base.reuse(context.Background(), 2)
+	worker, stop := testFileWorker(t).reuse(context.Background(), 2)
 	defer stop()
 	dir := t.TempDir()
 	ctx := context.Background()
-	req := workerRequest{Operation: "extract", Source: filepath.Join(dir, "one.xlsx"), Size: 3}
-	if _, err := worker.run(ctx, req, strings.NewReader("one"), nil); err != nil {
+	path := filepath.Join(dir, "sample.xlsx")
+	if err := os.WriteFile(path, workerWorkbook(t, "REUSE"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := workerRequest{Operation: "index", Source: path}
+	var rows int
+	emit := func(frame workerFrame) error {
+		rows += len(frame.Rows)
+		return nil
+	}
+	if _, err := worker.run(ctx, req, emit); err != nil {
 		t.Fatal(err)
 	}
 	process := <-worker.idle
 	worker.idle <- process
-	// The existing file rejects the write. The full payload must be drained.
-	if _, err := worker.run(ctx, req, strings.NewReader("bad"), nil); err == nil {
-		t.Fatal("expected existing target error")
+	if _, err := worker.run(ctx, workerRequest{Operation: "index", Source: filepath.Join(dir, "missing.xlsx")}, emit); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing source error: %v", err)
 	}
-	req.Source = filepath.Join(dir, "two.xlsx")
-	if _, err := worker.run(ctx, req, strings.NewReader("two"), nil); err != nil {
+	if _, err := worker.run(ctx, req, emit); err != nil {
 		t.Fatal(err)
 	}
 	retained := <-worker.idle
 	worker.idle <- retained
-	if retained != process || retained.jobs != 3 {
+	if retained != process || retained.jobs != 3 || rows != 2 {
 		t.Fatal("normal and rejected requests must reuse the same worker")
 	}
 	if err := process.cmd.Process.Kill(); err != nil {
@@ -273,12 +268,8 @@ func TestWorkerReusesProcessAndRestartsAfterIdleExit(t *testing.T) {
 	if err := process.output.Decode(&frame); err != io.EOF {
 		t.Fatalf("expected idle worker to close its pipe: %v", err)
 	}
-	req.Source = filepath.Join(dir, "three.xlsx")
-	if _, err := worker.run(ctx, req, strings.NewReader("new"), nil); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := os.ReadFile(req.Source); err != nil || string(got) != "new" {
-		t.Fatalf("retry after idle worker exit: %q %v", got, err)
+	if _, err := worker.run(ctx, req, emit); err != nil || rows != 3 {
+		t.Fatalf("retry after idle worker exit: rows=%d err=%v", rows, err)
 	}
 	replacement := <-worker.idle
 	worker.idle <- replacement

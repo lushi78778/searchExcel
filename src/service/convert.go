@@ -208,7 +208,7 @@ func (s *FileService) convertInWorker(ctx context.Context, worker fileWorker, pa
 	}
 	defer os.RemoveAll(work)
 	staged := filepath.Join(work, filepath.Base(path)+".xlsx")
-	result, err := worker.run(ctx, workerRequest{Operation: "convert", Source: path, Output: staged, Digest: cachedDigest}, nil, nil)
+	result, err := worker.run(ctx, workerRequest{Operation: "convert", Source: path, Output: staged, Digest: cachedDigest}, nil)
 	if err != nil {
 		return "", goConversionError(path, err)
 	}

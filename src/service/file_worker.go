@@ -52,7 +52,7 @@ func (e *workerSetupError) Error() string { return e.cause.Error() }
 func (e *workerSetupError) Unwrap() error { return e.cause }
 
 func (e *workerInterrupted) Error() string {
-	stage := map[string]string{"extract": "解压", "convert": "转换", "index": "读取索引"}[e.stage]
+	stage := map[string]string{"convert": "转换", "index": "读取索引"}[e.stage]
 	return fmt.Sprintf("%s子进程中断：%v", stage, e.cause)
 }
 
@@ -64,7 +64,6 @@ type workerRequest struct {
 	Source    string
 	Output    string `json:",omitempty"`
 	Digest    string `json:",omitempty"`
-	Size      int64  `json:",omitempty"`
 }
 
 type workerProcess struct {
@@ -154,22 +153,7 @@ func (p *workerProcess) stop(abort bool) error {
 	return p.cmd.Wait()
 }
 
-type workerPayloadError struct{ cause error }
-
-func (e *workerPayloadError) Error() string { return e.cause.Error() }
-func (e *workerPayloadError) Unwrap() error { return e.cause }
-
-type zipPayload struct{ io.Reader }
-
-func (r zipPayload) Read(buf []byte) (int, error) {
-	n, err := r.Reader.Read(buf)
-	if err != nil && err != io.EOF {
-		err = &workerPayloadError{cause: err}
-	}
-	return n, err
-}
-
-func (w fileWorker) run(ctx context.Context, req workerRequest, input io.Reader, emit func(workerFrame) error) (workerFrame, error) {
+func (w fileWorker) run(ctx context.Context, req workerRequest, emit func(workerFrame) error) (workerFrame, error) {
 	var p *workerProcess
 	if w.idle != nil {
 		select {
@@ -204,7 +188,7 @@ func (w fileWorker) run(ctx context.Context, req workerRequest, input io.Reader,
 			}
 		}
 		stopInterrupt := p.interruptOnCancel(ctx)
-		result, err := p.exchange(req, input, emit)
+		result, err := p.exchange(req, emit)
 		stopInterrupt()
 		if err == nil && ctx.Err() == nil {
 			p.jobs++
@@ -219,10 +203,6 @@ func (w fileWorker) run(ctx context.Context, req workerRequest, input io.Reader,
 		p = nil
 		if ctx.Err() != nil {
 			return workerFrame{}, ctx.Err()
-		}
-		var payloadErr *workerPayloadError
-		if errors.As(err, &payloadErr) {
-			return workerFrame{}, payloadErr
 		}
 		if !accepted && reused && isWorkerDisconnect(err) {
 			// The idle process died before it could accept this file.
@@ -243,7 +223,7 @@ func isWorkerDisconnect(err error) bool {
 	return errors.As(err, &pathErr) && pathErr.Op == "write"
 }
 
-func (p *workerProcess) exchange(req workerRequest, input io.Reader, emit func(workerFrame) error) (workerFrame, error) {
+func (p *workerProcess) exchange(req workerRequest, emit func(workerFrame) error) (workerFrame, error) {
 	p.accepted = false
 	if err := json.NewEncoder(p.input).Encode(req); err != nil {
 		return workerFrame{}, err
@@ -257,15 +237,6 @@ func (p *workerProcess) exchange(req workerRequest, input io.Reader, emit func(w
 	}
 	p.accepted = true
 	log.Printf("文件处理：阶段=%s PID=%d 来源=%q", req.Operation, p.cmd.Process.Pid, req.Source)
-	if input != nil {
-		n, err := io.CopyBuffer(p.input, zipPayload{input}, make([]byte, 256<<10))
-		if err != nil {
-			return workerFrame{}, err
-		}
-		if n != req.Size {
-			return workerFrame{}, &workerPayloadError{cause: errors.New("解压条目长度与压缩包记录不符")}
-		}
-	}
 	for {
 		frame = workerFrame{}
 		if err := p.output.Decode(&frame); err != nil {
@@ -288,9 +259,8 @@ func RunFileWorker(input io.Reader, output io.Writer) error {
 	return serveFileWorker(input, output, handleWorkerRequest)
 }
 
-func serveFileWorker(input io.Reader, output io.Writer, handle func(workerRequest, io.Reader, *json.Encoder) workerFrame) error {
-	// Each request is a JSON line followed by exactly Size bytes for ZIP entries.
-	reader := bufio.NewReaderSize(input, 256<<10)
+func serveFileWorker(input io.Reader, output io.Writer, handle func(workerRequest, *json.Encoder) workerFrame) error {
+	reader := bufio.NewReader(input)
 	encoder := json.NewEncoder(output)
 	if err := encoder.Encode(workerFrame{Ready: true}); err != nil {
 		return err
@@ -307,28 +277,17 @@ func serveFileWorker(input io.Reader, output io.Writer, handle func(workerReques
 		if err := json.Unmarshal(line, &req); err != nil {
 			return err
 		}
-		if req.Size < 0 || req.Size > MaxExpandedBytes || (req.Size != 0 && req.Operation != "extract") {
-			return errors.New("解压文件长度无效")
-		}
 		if err := encoder.Encode(workerFrame{Ready: true}); err != nil {
 			return err
 		}
-		payload := &io.LimitedReader{R: reader, N: req.Size}
-		result := handle(req, payload, encoder)
-		// A rejected target still has a payload to drain before the next request.
-		if _, err := io.Copy(io.Discard, payload); err != nil {
-			return err
-		}
-		if payload.N != 0 {
-			return io.ErrUnexpectedEOF
-		}
+		result := handle(req, encoder)
 		if err := encoder.Encode(result); err != nil {
 			return err
 		}
 	}
 }
 
-func handleWorkerRequest(req workerRequest, payload io.Reader, encoder *json.Encoder) workerFrame {
+func handleWorkerRequest(req workerRequest, encoder *json.Encoder) workerFrame {
 	ctx := context.Background()
 	result := workerFrame{Done: true}
 	var err error
@@ -350,8 +309,6 @@ func handleWorkerRequest(req workerRequest, payload io.Reader, encoder *json.Enc
 				err = book.WriteXLSX(ctx, req.Output)
 			}
 		}
-	case "extract":
-		err = copyArchiveEntry(payload, req.Source, req.Size)
 	default:
 		err = errors.New("文件处理子进程操作无效")
 	}

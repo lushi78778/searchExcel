@@ -35,7 +35,6 @@ type ArchiveBudget struct {
 	paths        []string
 	broker       *sse.Broker
 	ctx          context.Context
-	worker       fileWorker
 	blocked      map[string]bool
 	publish      sync.Mutex
 	extracted    int
@@ -58,13 +57,6 @@ func extractExcelPaths(path, dest string, budget *ArchiveBudget) ([]string, int,
 	budget.ctx = ctx
 	defer func() { budget.ctx = originalCtx }()
 
-	original := budget.worker
-	worker, stop := original.reuse(ctx, workerCount("EXTRACT_WORKERS", 8))
-	defer func() {
-		stop()
-		budget.worker = original
-	}()
-	budget.worker = worker
 	if err := ExtractArchive(path, dest, budget, 0); err != nil {
 		return nil, 0, err
 	}
@@ -199,11 +191,7 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 			}
 			err := budget.extractEntry(loopCtx, f, target)
 			schedule.release()
-			var interrupted *workerInterrupted
-			skip := errors.As(err, &interrupted) || fileUnavailable(err) || (ext != ".zip" && skipFileError(err))
-			if skip && budget.worker.executable == "" {
-				_ = os.Remove(target)
-			}
+			skip := fileUnavailable(err)
 			results <- extractionResult{path: target, excel: ext != ".zip", skip: skip, err: err}
 		}(f, target, ext)
 		if ext == ".zip" {
@@ -239,27 +227,20 @@ func (b *ArchiveBudget) extractEntry(ctx context.Context, f *zip.File, target st
 	defer src.Close()
 	reader := &contextReader{ctx: ctx, r: src}
 	size := int64(f.UncompressedSize64)
-	if b.worker.executable == "" {
-		if err := copyArchiveEntry(reader, target, size); err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				_ = os.Remove(target)
-			}
-			return err
-		}
-		return nil
-	}
 	stage, err := os.MkdirTemp(filepath.Dir(target), ".unpack-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stage)
 	staged := filepath.Join(stage, filepath.Base(target))
-	_, err = b.worker.run(b.ctx, workerRequest{Operation: "extract", Source: staged, Size: size}, io.LimitReader(reader, size+1), nil)
-	if err != nil {
+	if err := copyArchiveEntry(reader, staged, size); err != nil {
 		return err
 	}
 	b.publish.Lock()
 	defer b.publish.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
 		if err == nil {
 			err = os.ErrExist

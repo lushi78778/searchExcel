@@ -269,7 +269,7 @@ func readFile(ctx context.Context, worker fileWorker, path string, emit func(ind
 		return &workerSetupError{cause: fmt.Errorf("无法创建索引临时目录：%w", err)}
 	}
 	defer os.RemoveAll(work)
-	_, err = worker.run(ctx, workerRequest{Operation: "index", Source: path, Output: work}, nil, func(frame workerFrame) error {
+	_, err = worker.run(ctx, workerRequest{Operation: "index", Source: path, Output: work}, func(frame workerFrame) error {
 		return emit(indexBatch{path: path, sheet: frame.Sheet, header: frame.Header, rows: frame.Rows})
 	})
 	return err

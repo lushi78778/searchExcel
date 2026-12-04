@@ -99,6 +99,36 @@ func TestRecursiveZIP(t *testing.T) {
 	}
 }
 
+func TestCorruptArchiveEntryIsNotPublished(t *testing.T) {
+	var data bytes.Buffer
+	z := zip.NewWriter(&data)
+	entry, err := z.CreateHeader(&zip.FileHeader{Name: "corrupt.xlsx", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const payload = "uncompressed-content-for-crc-check"
+	if _, err := io.WriteString(entry, payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pos := bytes.Index(data.Bytes(), []byte(payload))
+	if pos < 0 {
+		t.Fatal("missing fixture payload")
+	}
+	data.Bytes()[pos] ^= 1
+	root := t.TempDir()
+	archive := writeArchive(t, root, data.Bytes())
+	if err := service.ExtractExcel(archive, root, nil); !errors.Is(err, zip.ErrChecksum) {
+		t.Fatalf("expected ZIP checksum error, got %v", err)
+	}
+	files, err := os.ReadDir(root)
+	if err != nil || len(files) != 1 || files[0].Name() != filepath.Base(archive) {
+		t.Fatalf("partial extraction remained: %v, %v", files, err)
+	}
+}
+
 func TestInvalidArchives(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

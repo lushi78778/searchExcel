@@ -171,7 +171,7 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 		Step:    "extracting",
 		Message: fmt.Sprintf("正在递归解压（最多 %d 个任务），请稍候…", workerCount("EXTRACT_WORKERS", 8)),
 	})
-	paths, skipped, err := extractExcelPaths(saved, dest, &ArchiveBudget{broker: s.broker, ctx: s.ctx, worker: s.worker})
+	paths, skipped, err := extractExcelPaths(saved, dest, &ArchiveBudget{broker: s.broker, ctx: s.ctx})
 	if err != nil {
 		return err
 	}
