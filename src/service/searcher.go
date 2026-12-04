@@ -113,7 +113,7 @@ func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResul
 			}
 			canonical, ok := canonicalPaths[filePath]
 			if !ok {
-				canonical = canonicalIndexPath(filePath)
+				canonical = resolveIndexPath(filePath)
 				canonicalPaths[filePath] = canonical
 			}
 			filePath = canonical
@@ -168,9 +168,13 @@ func (s *SearcherService) ClearIndex() error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	return s.compactIndex()
+}
+
+func (s *SearcherService) compactIndex() error {
 	// 重建并截断 data.db，彻底清除空闲页历史数据残留并立即释放磁盘占用；
 	// 原地重写不改变文件 inode，兼容 Docker 单文件挂载。
-	if _, err = s.db.Exec("VACUUM;"); err != nil {
+	if _, err := s.db.Exec("VACUUM;"); err != nil {
 		return err
 	}
 	_, _ = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE);")

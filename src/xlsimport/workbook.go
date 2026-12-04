@@ -21,6 +21,9 @@ import (
 
 type Kind uint8
 
+// MaxFileBytes bounds the size of an input workbook.
+const MaxFileBytes = maxStreamBytes
+
 const (
 	Text Kind = iota
 	Number
@@ -86,7 +89,7 @@ func ReadFile(ctx context.Context, path string) (book *Workbook, err error) {
 	if stat.Size() < 8 {
 		return nil, ErrMalformed
 	}
-	if stat.Size() > maxStreamBytes {
+	if stat.Size() > MaxFileBytes {
 		return nil, ErrLimit
 	}
 	var probe [512]byte

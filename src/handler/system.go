@@ -134,6 +134,10 @@ func (h *SystemHandler) DownloadFile(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只能下载已上传的文件"})
 		return
 	}
+	if rel == service.ClearStagingDirectory || strings.HasPrefix(rel, service.ClearStagingDirectory+string(os.PathSeparator)) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "文件暂不可下载"})
+		return
+	}
 	info, err := os.Stat(resolved)
 	if err != nil || info.IsDir() {
 		c.JSON(http.StatusNotFound, gin.H{"error": "文件不存在"})
@@ -147,11 +151,7 @@ func (h *SystemHandler) ClearAllData(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": service.ErrBusy.Error()})
 		return
 	}
-	if err := h.fileService.ClearAllFiles(); err != nil {
-		h.finishError(c, err)
-		return
-	}
-	if err := h.searchService.ClearIndex(); err != nil {
+	if err := h.searchService.ClearLibrary(); err != nil {
 		h.finishError(c, err)
 		return
 	}

@@ -482,6 +482,63 @@ func TestBuiltinXLSDoesNotOverwrite(t *testing.T) {
 	}
 }
 
+func TestRebuildRefreshesChangedXLSAndSkipsStaleConversion(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "名单.xls")
+	oldBIFF := xlsFixture(t, "cached.b64")
+	newBIFF := bytes.ReplaceAll(oldBIFF, []byte{0x20, 0x5f, 0x09, 0x4e}, []byte{0x75, 0x8d, 0x03, 0x4e}) // 张三 → 赵七
+	if bytes.Equal(oldBIFF, newBIFF) {
+		t.Fatal("合成 XLS 未包含待替换的文字")
+	}
+	write := func(path string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(source, oldBIFF)
+	syntheticXLSX(t, filepath.Join(root, "正常.xlsx"), "HEALTHY")
+	ss := testSearcher(t)
+	broker := sse.NewBroker()
+	fs := service.NewFileService(service.NewIndexerService(ss, broker), broker)
+	expectHits := func(keyword string, expected uint64) {
+		t.Helper()
+		if _, hits, err := ss.SearchByID(keyword); err != nil || hits != expected {
+			t.Fatalf("%s 命中 %d，预期 %d：%v", keyword, hits, expected, err)
+		}
+	}
+	fs.ProcessDirectory(root, false)
+	expectHits("张三", 1)
+	expectHits("赵七", 0)
+	converted := service.ConvertedFile(source)
+	if converted == "" {
+		t.Fatal("缺少转换产物")
+	}
+	write(source, newBIFF)
+	fs.ProcessDirectory(root, true)
+	expectHits("张三", 0)
+	expectHits("赵七", 1)
+	if service.ConvertedFile(source) != converted {
+		t.Fatal("重新转换生成了重复文件")
+	}
+	// 旧版标记只含文件名，也必须重新验证源文件。
+	write(source+".converted", []byte(filepath.Base(converted)))
+	write(source, oldBIFF)
+	fs.ProcessDirectory(root, true)
+	expectHits("张三", 1)
+	expectHits("赵七", 0)
+	write(source, []byte("corrupt workbook"))
+	fs.ProcessDirectory(root, true)
+	expectHits("张三", 0)
+	expectHits("HEALTHY", 1)
+	if job := broker.Snapshot(); job.Step != "finished" || job.Level != "warning" {
+		t.Fatalf("损坏的原件未报告跳过：%+v", job)
+	}
+	if _, err := os.Stat(converted); err != nil {
+		t.Fatalf("旧转换文件未保留：%v", err)
+	}
+}
+
 func TestBuiltinXLSFailureAndCancellation(t *testing.T) {
 	encrypted := []byte{
 		0x09, 0x08, 0x04, 0x00, 0x00, 0x06, 0x05, 0x00,

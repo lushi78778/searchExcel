@@ -1,0 +1,177 @@
+package integration
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	"github.com/xuri/excelize/v2"
+
+	"github.com/lushi78778/searchExcel/src/config"
+	"github.com/lushi78778/searchExcel/src/handler"
+	"github.com/lushi78778/searchExcel/src/service"
+	"github.com/lushi78778/searchExcel/src/sse"
+)
+
+const sampleKeyword = "LIBRARY-123"
+
+func indexSampleLibrary(t *testing.T, ss *service.SearcherService) string {
+	t.Helper()
+	root := config.Conf.Paths.FilesPath
+	book := excelize.NewFile()
+	defer book.Close()
+	if err := book.SetCellStr("Sheet1", "A1", "编号"); err != nil {
+		t.Fatal(err)
+	}
+	if err := book.SetCellStr("Sheet1", "A2", sampleKeyword); err != nil {
+		t.Fatal(err)
+	}
+	// 写入文件句柄，兼容 Windows 上较长的测试临时路径。
+	source := filepath.Join(root, "sample.xlsx")
+	out, err := os.Create(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeErr, closeErr := book.Write(out), out.Close()
+	if writeErr != nil || closeErr != nil {
+		t.Fatalf("写入样本失败：%v %v", writeErr, closeErr)
+	}
+	if err := service.NewIndexerService(ss, sse.NewBroker()).IndexDirectory(root, false); err != nil {
+		t.Fatal(err)
+	}
+	return source
+}
+
+func libraryRouter(ss *service.SearcherService) *gin.Engine {
+	gin.SetMode(gin.TestMode)
+	broker := sse.NewBroker()
+	indexer := service.NewIndexerService(ss, broker)
+	engine := gin.New()
+	handler.RegisterRoutes(engine, service.NewFileService(indexer, broker), ss, broker)
+	return engine
+}
+
+func expectLibraryResponse(t *testing.T, engine http.Handler, method, path string, status int) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	if rec.Code != status {
+		t.Fatalf("%s %s 返回 %d，预期 %d：%s", method, path, rec.Code, status, rec.Body)
+	}
+}
+
+func expectLibraryHits(t *testing.T, ss *service.SearcherService, count uint64) []service.SearchResult {
+	t.Helper()
+	result, hits, err := ss.SearchByID(sampleKeyword)
+	if err != nil || hits != count {
+		t.Fatalf("资料命中 %d，预期 %d：%v", hits, count, err)
+	}
+	return result[sampleKeyword]
+}
+
+func TestClearLibraryRestoresFilesWhenIndexDeletionFails(t *testing.T) {
+	old := config.Conf.Paths.FilesPath
+	t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+	config.Conf.Paths.FilesPath = t.TempDir()
+	ss := testSearcher(t)
+	source := indexSampleLibrary(t, ss)
+	download := "/api/download?" + url.Values{"path": {source}}.Encode()
+	engine := libraryRouter(ss)
+	if _, err := ss.GetDB().Exec(`CREATE TRIGGER test_clear_failure BEFORE DELETE ON cell_keys BEGIN SELECT RAISE(ABORT, 'synthetic database failure'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	expectLibraryResponse(t, engine, http.MethodPost, "/api/system/clear", http.StatusInternalServerError)
+	expectLibraryHits(t, ss, 1)
+	expectLibraryResponse(t, engine, http.MethodGet, download, http.StatusOK)
+	if _, err := ss.GetDB().Exec("DROP TRIGGER test_clear_failure"); err != nil {
+		t.Fatal(err)
+	}
+	expectLibraryResponse(t, engine, http.MethodPost, "/api/system/clear", http.StatusOK)
+	expectLibraryHits(t, ss, 0)
+	expectLibraryResponse(t, engine, http.MethodGet, download, http.StatusNotFound)
+}
+
+func TestRecoverPendingClearUsesDatabaseCommit(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		committed bool
+	}{
+		{name: "提交前中止"},
+		{name: "提交后中止", committed: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			old := config.Conf.Paths.FilesPath
+			t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+			root := t.TempDir()
+			config.Conf.Paths.FilesPath = root
+			ss := testSearcher(t)
+			source := indexSampleLibrary(t, ss)
+			stage := filepath.Join(root, service.ClearStagingDirectory)
+			if err := os.Mkdir(stage, 0700); err != nil {
+				t.Fatal(err)
+			}
+			staged := filepath.Join(stage, filepath.Base(source))
+			if err := os.Rename(source, staged); err != nil {
+				t.Fatal(err)
+			}
+			engine := libraryRouter(ss)
+			expectLibraryResponse(t, engine, http.MethodGet, "/api/download?"+url.Values{"path": {staged}}.Encode(), http.StatusNotFound)
+			if scenario.committed {
+				if _, err := ss.GetDB().Exec(`BEGIN; DELETE FROM cell_keys; DELETE FROM excel_rows; DELETE FROM excel_sheets; INSERT INTO pending_clear VALUES (1); COMMIT;`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := ss.RecoverPendingClear(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(stage); !os.IsNotExist(err) {
+				t.Fatalf("暂存目录未完成恢复：%v", err)
+			}
+			expectedHits, expectedStatus := uint64(1), http.StatusOK
+			if scenario.committed {
+				expectedHits, expectedStatus = 0, http.StatusNotFound
+			}
+			expectLibraryHits(t, ss, expectedHits)
+			expectLibraryResponse(t, engine, http.MethodGet, "/api/download?"+url.Values{"path": {source}}.Encode(), expectedStatus)
+		})
+	}
+}
+
+func TestLibraryDownloadAfterRelocation(t *testing.T) {
+	old := config.Conf.Paths.FilesPath
+	t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+	root := t.TempDir()
+	from := filepath.Join(root, "files")
+	if err := os.Mkdir(from, 0755); err != nil {
+		t.Fatal(err)
+	}
+	config.Conf.Paths.FilesPath = from
+	database := filepath.Join(root, "index.db")
+	ss, err := service.OpenSearcher(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ss.Close() })
+	source := indexSampleLibrary(t, ss)
+	if err := ss.Close(); err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(root, "新目录")
+	if err := os.Rename(from, destination); err != nil {
+		t.Fatal(err)
+	}
+	config.Conf.Paths.FilesPath = destination
+	ss, err = service.OpenSearcher(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := expectLibraryHits(t, ss, 1)[0].FilePath
+	if filepath.Base(path) != filepath.Base(source) || filepath.Base(filepath.Dir(path)) != filepath.Base(destination) {
+		t.Fatalf("结果使用了旧目录：%s", path)
+	}
+	expectLibraryResponse(t, libraryRouter(ss), http.MethodGet, "/api/download?"+url.Values{"path": {path}}.Encode(), http.StatusOK)
+}

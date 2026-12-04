@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
+	"github.com/xuri/nfp"
 )
 
 // BuildXLSX 构建用于数据检索的值工作簿；对齐 LibreOffice 对单元格值、工作表名与内置/自定义数值格式的宽容处理。
@@ -39,6 +40,13 @@ func (b *Workbook) BuildXLSX(ctx context.Context) (f *excelize.File, err error) 
 		return nil, err
 	}
 	styles := map[uint16]int{}
+	var earlyDates *excelize.File
+	defer func() {
+		if earlyDates != nil {
+			earlyDates.Close()
+		}
+	}()
+	earlyDateStyles := map[uint16]int{}
 	usedNames := map[string]bool{}
 	for i, sheet := range b.Sheets {
 		name := UniqueSheetName(sheet.Name, usedNames)
@@ -69,6 +77,28 @@ func (b *Workbook) BuildXLSX(ctx context.Context) (f *excelize.File, err error) 
 				}
 				err = f.SetCellStr(name, axis, text)
 			case Number:
+				if b.Date1904 && cell.Number >= 0 && cell.Number < 62 {
+					style, checked := earlyDateStyles[cell.Format]
+					if !checked {
+						if b.calendarFormat(cell.Format) {
+							if earlyDates == nil {
+								earlyDates = excelize.NewFile()
+							}
+							style = b.createStyle(earlyDates, cell.Format)
+						}
+						earlyDateStyles[cell.Format] = style
+					}
+					if style != 0 {
+						value, err := formatEarly1904Date(earlyDates, cell.Number, style)
+						if err != nil {
+							return nil, err
+						}
+						if err := f.SetCellStr(name, axis, value); err != nil {
+							return nil, err
+						}
+						continue
+					}
+				}
 				err = f.SetCellFloat(name, axis, cell.Number, -1, 64)
 			case Boolean:
 				err = f.SetCellBool(name, axis, cell.Bool)
@@ -95,6 +125,54 @@ func (b *Workbook) BuildXLSX(ctx context.Context) (f *excelize.File, err error) 
 		}
 	}
 	return f, nil
+}
+
+func (b *Workbook) calendarFormat(id uint16) bool {
+	code, custom := b.Formats[id]
+	if !custom {
+		if (id >= 14 && id <= 17) || id == 22 {
+			return true
+		}
+		code, custom = localizedBuiltinFormat(id, b.Country)
+	}
+	if !custom {
+		return false
+	}
+	parser := nfp.NumberFormatParser()
+	sections := parser.Parse(normalizeFormatCode(code))
+	if len(sections) == 0 {
+		return false
+	}
+	var month, clock bool
+	for _, token := range sections[0].Items {
+		if token.TType == nfp.TokenTypeDateTimes {
+			value := strings.ToLower(token.TValue)
+			if value == "am/pm" || value == "a/p" {
+				clock = true
+				continue
+			}
+			if strings.ContainsAny(value, "ydaeg") {
+				return true
+			}
+			month = month || strings.Contains(value, "m")
+			clock = clock || strings.ContainsAny(value, "hs")
+		}
+		clock = clock || token.TType == nfp.TokenTypeElapsedDateTimes
+	}
+	return month && !clock
+}
+
+// Excelize 2.11 applies the 1900 leap-year adjustment to early 1904 calendar dates.
+// Format an equivalent 1900 serial and cache the display text in the searchable copy.
+func formatEarly1904Date(file *excelize.File, serial float64, style int) (string, error) {
+	const daysBetweenEpochs = 1462
+	if err := file.SetCellFloat("Sheet1", "A1", serial+daysBetweenEpochs, -1, 64); err != nil {
+		return "", err
+	}
+	if err := file.SetCellStyle("Sheet1", "A1", "A1", style); err != nil {
+		return "", err
+	}
+	return file.GetCellValue("Sheet1", "A1")
 }
 
 func (b *Workbook) createStyle(f *excelize.File, formatID uint16) int {

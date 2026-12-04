@@ -70,22 +70,6 @@ func (s *FileService) fail(err error) {
 	s.broker.Notify(sse.ProgressUpdate{Step: "error", Level: "error", Message: err.Error()})
 }
 
-func (s *FileService) ClearAllFiles() error {
-	entries, err := os.ReadDir(config.Conf.Paths.FilesPath)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.Name() == ".keep" || entry.Name() == ".DS_Store" {
-			continue
-		}
-		if err = os.RemoveAll(filepath.Join(config.Conf.Paths.FilesPath, entry.Name())); err != nil {
-			return fmt.Errorf("无法删除「%s」，请检查目录权限：%w", entry.Name(), err)
-		}
-	}
-	return nil
-}
-
 func (s *FileService) RebuildIndex() error {
 	if !s.broker.TryStart("正在重新整理已上传文件，请稍候…") {
 		return ErrBusy
@@ -165,9 +149,9 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 
 // ProcessDirectory 依次执行旧版 XLS 转换与目录流式索引，失败时将新批次隔离到 .failed。
 func (s *FileService) ProcessDirectory(dir string, rebuild bool, known ...string) {
-	outputs, skipped, err := s.convertDirectory(dir, known)
+	conversion, err := s.convertDirectory(dir, known)
 	if err == nil && s.indexer != nil {
-		err = s.indexer.indexDirectory(dir, rebuild, append(known, outputs...), skipped)
+		err = s.indexer.indexDirectory(dir, rebuild, append(known, conversion.outputs...), conversion.stale, conversion.skipped)
 	}
 	if err != nil {
 		if !rebuild && !errors.Is(err, context.Canceled) {

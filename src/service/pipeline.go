@@ -33,6 +33,7 @@ func initializeSchema(db *sql.DB) error {
  CREATE INDEX IF NOT EXISTS idx_excel_rows_sheet ON excel_rows(sheet_id);
  CREATE TABLE IF NOT EXISTS cell_keys(value TEXT NOT NULL,row_id INTEGER NOT NULL,PRIMARY KEY(value,row_id)) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS idx_cell_keys_row ON cell_keys(row_id);
+	 CREATE TABLE IF NOT EXISTS pending_clear(committed INTEGER PRIMARY KEY CHECK(committed=1));
  `)
 	return err
 }
@@ -169,11 +170,11 @@ func (w *indexWriter) beginFile(path string) error {
 		}
 		w.aliases = map[string][]string{}
 		for _, stored := range paths {
-			key := canonicalIndexPath(stored)
+			key := resolveIndexPath(stored)
 			w.aliases[key] = append(w.aliases[key], stored)
 		}
 	}
-	for _, alias := range append(w.aliases[path], path) {
+	for _, alias := range append(w.aliases[path], storeIndexPath(path)) {
 		if err := deleteIndexedPath(w.tx, alias); err != nil {
 			return err
 		}
@@ -188,7 +189,7 @@ func (w *indexWriter) discardFile(path string) error {
 	if err := w.beginFile(path); err != nil {
 		return err
 	}
-	if err := deleteIndexedPath(w.tx, path); err != nil {
+	if err := deleteIndexedPath(w.tx, storeIndexPath(path)); err != nil {
 		return err
 	}
 	for key := range w.sheets {
@@ -209,7 +210,7 @@ func (w *indexWriter) write(batch indexBatch) error {
 	sheetKey := batch.path + "\x00" + batch.sheet
 	sheetID := w.sheets[sheetKey]
 	if sheetID == 0 {
-		result, err := w.tx.Exec("INSERT INTO excel_sheets(file_path,sheet_name,header_json) VALUES(?,?,?)", batch.path, batch.sheet, batch.header)
+		result, err := w.tx.Exec("INSERT INTO excel_sheets(file_path,sheet_name,header_json) VALUES(?,?,?)", storeIndexPath(batch.path), batch.sheet, batch.header)
 		if err != nil {
 			return err
 		}

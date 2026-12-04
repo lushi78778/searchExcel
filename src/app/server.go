@@ -29,6 +29,11 @@ func Run(ctx context.Context, configPath string) {
 	broker.Start()
 
 	searchSvc := service.NewSearcherService()
+	if err := searchSvc.RecoverPendingClear(); err != nil {
+		log.Printf("无法恢复上一次清空操作：%v", err)
+		_ = searchSvc.Close()
+		return
+	}
 	indexSvc := service.NewIndexerService(searchSvc, broker)
 	indexSvc.SetContext(ctx)
 	fileSvc := service.NewFileService(indexSvc, broker)

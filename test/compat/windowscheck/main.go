@@ -304,6 +304,24 @@ func verify(program string, report *receipt) (err error) {
 		return err
 	}
 	check("进程异常结束后重启，数据库及搜索结果恢复")
+	if _, err := request("POST", s.address+"/api/system/clear", "", nil); err != nil {
+		return err
+	}
+	data, err := request("GET", s.address+"/api/system/status", "", nil)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &status); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(filepath.Join(directory, "files"))
+	if err != nil {
+		return err
+	}
+	if status.IndexedFiles != 0 || len(entries) != 0 {
+		return fmt.Errorf("清空后仍有 %d 个索引文件和 %d 个资料目录条目", status.IndexedFiles, len(entries))
+	}
+	check("清空合成资料后文件和索引均已删除")
 	return nil
 }
 

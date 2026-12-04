@@ -1,10 +1,10 @@
 Windows 兼容构建补丁来源：https://github.com/XTLS/go-win7
 固定提交：9dd0f3fda3ebea6a7a983ce03e95281467d653f0
-文件：go-1-24.diff、legacy-1-24.diff，保留上游原文。
+文件：go-1-26.diff、legacy-1-26.diff，保留上游原文。
 许可：BSD-3-Clause，完整文本见本目录 LICENSE。
 
-构建使用官方 Go 1.24.13 SDK，先验证官方发布的 SHA-256，再依次应用以上补丁。
+构建使用官方 Go 1.26.11 SDK，先验证官方发布的 SHA-256，再依次应用以上补丁。
 官方 SDK 下载与校验信息：https://go.dev/dl/?mode=json&include=all
 Go 原始许可：https://go.dev/LICENSE
 SDK 本身不随程序包分发。补丁仅用于兼容试用构建，不改变普通发布流程。
-当前工具链快照用于可行性验证，正式支持前还需评估受维护工具链与回归环境。
+当前工具链用于兼容试用，目标系统仍需运行回归。

@@ -6,13 +6,13 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 
 // 执行页面实际脚本，模拟选择、拖拽、状态刷新及断线，不访问用户资料。
-function page() {
+function page(searchResults = { total_hits: 0, results: {} }) {
   const elements = new Map();
   function element() {
     return {
       listeners: {}, children: [], classList: { toggle() {}, add() {}, remove() {} },
       addEventListener(name, callback) { (this.listeners[name] ??= []).push(callback); },
-      removeAttribute() {}, append(child) { this.children.push(child); },
+      removeAttribute() {}, setAttribute() {}, append(...children) { this.children.push(...children); },
       replaceChildren() { this.children = []; },
       fire(name, event) { return Promise.all((this.listeners[name] ?? []).map(fn => fn(event))); },
     };
@@ -28,9 +28,10 @@ function page() {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../../resources/static/js/main.js"), "utf8"), {
     document: {
       addEventListener(name, callback) { if (name === "DOMContentLoaded") init = callback; },
-      getElementById: get, createElement: element,
+      getElementById: get, createElement: element, createTextNode: String,
     },
     fetch: async (url, options) => {
+      if (url === "/api/search") return response(searchResults);
       if (options.method === "POST") {
         postCount++;
         return new Promise((resolve, reject) => {
@@ -118,4 +119,14 @@ test("成功完成的请求清理超时计时器", async () => {
   p.complete();
   await upload;
   assert.equal(p.timerCount, 0);
+});
+
+test("无命中的对象属性名不会打断批量结果，命中的同名关键词仍可显示", async () => {
+  const item = { file_path: "/tmp/fixture.xlsx", sheet_name: "Sheet1", header: ["名称"], data_row: ["toString"] };
+  const p = page({ total_hits: 1, results: { toString: [item] } });
+  p.get("searchInput").value = "constructor\ntoString\nhasOwnProperty";
+  await p.get("searchButton").fire("click");
+  assert.match(p.get("searchStatus").textContent, /展示 1 条结果，2 个关键词未找到/);
+  assert.equal(p.get("resultsContainer").children.filter(child => child.className === "result-item").length, 1);
+  assert.equal(p.get("exportButton").hidden, false);
 });

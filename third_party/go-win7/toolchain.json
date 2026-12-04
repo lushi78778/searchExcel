@@ -1,25 +1,25 @@
 {
-  "version": "go1.24.13",
+  "version": "go1.26.11",
   "upstream": "https://github.com/XTLS/go-win7",
   "revision": "9dd0f3fda3ebea6a7a983ce03e95281467d653f0",
   "archives": {
     "darwin/arm64": {
-      "filename": "go1.24.13.darwin-arm64.tar.gz",
-      "sha256": "f282d882c3353485e2fc6c634606d85caf36e855167d59b996dbeae19fa7629a"
+      "filename": "go1.26.11.darwin-arm64.tar.gz",
+      "sha256": "e3a42e67a7a8acf450ebada2b074c7ca863000ca514907b7185b45e8f5cdff57"
     },
     "linux/amd64": {
-      "filename": "go1.24.13.linux-amd64.tar.gz",
-      "sha256": "1fc94b57134d51669c72173ad5d49fd62afb0f1db9bf3f798fd98ee423f8d730"
+      "filename": "go1.26.11.linux-amd64.tar.gz",
+      "sha256": "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec"
     }
   },
   "patches": [
     {
-      "file": "go-1-24.diff",
-      "sha256": "8b40f39b2f645f00d781f49b5b68589aabd43a1f871a268b4fa8b9564a8869ab"
+      "file": "go-1-26.diff",
+      "sha256": "006ac13e78c90de189da26edecb088d1a4a6a94f55f39a601ce796328bc29e9c"
     },
     {
-      "file": "legacy-1-24.diff",
-      "sha256": "c991d3aa9d31ff79ed6fd87ccab6c30cc8e32677b38d541326616e0b44f80770"
+      "file": "legacy-1-26.diff",
+      "sha256": "dfb2a2f243808b86c19b7cc9fbfdc9f3ebeb56368ecbc3bb5201b0a73e27f66a"
     }
   ]
 }

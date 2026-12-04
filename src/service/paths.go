@@ -4,9 +4,34 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lushi78778/searchExcel/src/config"
 )
+
+// Indexed paths relative to the library are marked to distinguish them from legacy paths relative to the working directory.
+const libraryPathPrefix = "files:/"
+
+func storeIndexPath(path string) string {
+	if config.Conf.Paths.FilesPath != "" {
+		relative, err := filepath.Rel(canonicalIndexPath(config.Conf.Paths.FilesPath), path)
+		if err == nil && relative != "." && filepath.IsLocal(relative) {
+			return libraryPathPrefix + filepath.ToSlash(relative)
+		}
+	}
+	return path
+}
+
+func resolveIndexPath(path string) string {
+	if relative, marked := strings.CutPrefix(path, libraryPathPrefix); marked {
+		relative = filepath.FromSlash(relative)
+		if config.Conf.Paths.FilesPath == "" || !filepath.IsLocal(relative) {
+			return path
+		}
+		path = filepath.Join(config.Conf.Paths.FilesPath, relative)
+	}
+	return canonicalIndexPath(path)
+}
 
 // canonicalIndexPath 统一新旧索引路径，仅检查路径元数据，不读取表格内容。
 func canonicalIndexPath(path string) string {

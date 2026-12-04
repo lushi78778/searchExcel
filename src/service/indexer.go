@@ -36,10 +36,10 @@ func (s *IndexerService) SetContext(ctx context.Context) {
 
 // IndexDirectory 并发流式读取目录下的 .xlsx 文件并在单个数据库事务中写入索引。
 func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
-	return s.indexDirectory(dir, rebuild, nil, 0)
+	return s.indexDirectory(dir, rebuild, nil, nil, 0)
 }
 
-func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string, priorSkipped int) error {
+func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string, stale map[string]bool, priorSkipped int) error {
 	dir = canonicalIndexPath(dir)
 	var paths []string
 	seen := map[string]bool{}
@@ -48,7 +48,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 			return
 		}
 		path = canonicalIndexPath(path)
-		if !seen[path] {
+		if !seen[path] && !stale[path] {
 			seen[path] = true
 			paths = append(paths, path)
 		}
@@ -67,7 +67,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 		if d.IsDir() && (d.Name() == "__MACOSX" || strings.HasPrefix(d.Name(), ".")) && path != dir {
 			return filepath.SkipDir
 		}
-		if !d.IsDir() && !strings.HasPrefix(d.Name(), "~$") && !strings.HasPrefix(d.Name(), "._") && strings.EqualFold(filepath.Ext(path), ".xlsx") {
+		if !d.IsDir() && !strings.HasPrefix(d.Name(), "~$") && !strings.HasPrefix(d.Name(), "._") && !strings.HasPrefix(d.Name(), ".xls-import-") && strings.EqualFold(filepath.Ext(path), ".xlsx") {
 			add(path)
 		}
 		return nil

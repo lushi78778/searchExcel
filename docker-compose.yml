@@ -4,12 +4,12 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        GO_IMAGE: ${GO_IMAGE:-docker.m.daocloud.io/library/golang:1.24.5-alpine}
+        GO_IMAGE: ${GO_IMAGE:-docker.m.daocloud.io/library/golang:1.26.11-alpine}
         RUNTIME_IMAGE: ${RUNTIME_IMAGE:-docker.m.daocloud.io/library/alpine:3.22}
         GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
     ports:
-      # 只固定容器内端口，主机端口由 Docker 自动选择，通过 docker compose port 查看。
-      - "8080"
+      # 主机端口由 Docker 自动选择，仅供本机访问。
+      - "127.0.0.1::8080"
     environment:
       TZ: Asia/Shanghai
       EXTRACT_WORKERS: ${EXTRACT_WORKERS:-4}

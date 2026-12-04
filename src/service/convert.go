@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -15,17 +17,24 @@ import (
 	"github.com/lushi78778/searchExcel/src/xlsimport"
 )
 
-// ConvertDirectory 对尚未转换的 .xls 使用内置纯 Go 转换，单个文件不可用或无法解析时跳过并继续。
+// ConvertDirectory 转换新增或内容变化的 .xls，单个文件不可用或无法解析时跳过并继续。
 func (s *FileService) ConvertDirectory(dir string) error {
-	_, _, err := s.convertDirectory(dir, nil)
+	_, err := s.convertDirectory(dir, nil)
 	return err
 }
 
-func (s *FileService) convertDirectory(dir string, known []string) ([]string, int, error) {
-	paths := []string{}
+type conversionBatch struct {
+	outputs []string
+	stale   map[string]bool
+	skipped int
+}
+
+func (s *FileService) convertDirectory(dir string, known []string) (conversionBatch, error) {
+	batch := conversionBatch{stale: map[string]bool{}}
+	var paths []string
 	seen := map[string]bool{}
 	add := func(path string) {
-		if strings.EqualFold(filepath.Ext(path), ".xls") && !seen[path] && ConvertedFile(path) == "" {
+		if strings.EqualFold(filepath.Ext(path), ".xls") && !seen[path] {
 			seen[path] = true
 			paths = append(paths, path)
 		}
@@ -46,12 +55,17 @@ func (s *FileService) convertDirectory(dir string, known []string) ([]string, in
 			return filepath.SkipDir
 		}
 		if !d.IsDir() && !strings.HasPrefix(d.Name(), "~$") && !strings.HasPrefix(d.Name(), "._") {
+			if source, marker := strings.CutSuffix(path, ".converted"); marker && strings.EqualFold(filepath.Ext(source), ".xls") {
+				if target := ConvertedFile(source); target != "" {
+					batch.stale[canonicalIndexPath(target)] = true
+				}
+			}
 			add(path)
 		}
 		return nil
 	})
 	if err != nil || len(paths) == 0 {
-		return nil, 0, err
+		return batch, err
 	}
 	started := time.Now()
 	ctx, cancel := context.WithCancel(s.ctx)
@@ -95,8 +109,7 @@ func (s *FileService) convertDirectory(dir string, known []string) ([]string, in
 		}
 	}()
 	go func() { wg.Wait(); close(results) }()
-	completed, skipped := 0, 0
-	var outputs []string
+	completed := 0
 	var firstErr error
 	s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Message: fmt.Sprintf("内置转换（%d 协程），共 %d 个旧版 Excel…", workers, len(paths))})
 	for result := range results {
@@ -105,7 +118,7 @@ func (s *FileService) convertDirectory(dir string, known []string) ([]string, in
 		}
 		if result.err != nil {
 			if skipFileError(result.err) {
-				skipped++
+				batch.skipped++
 				warnFileSkipped(s.broker, result.path, result.err)
 			} else {
 				firstErr = result.err
@@ -113,34 +126,46 @@ func (s *FileService) convertDirectory(dir string, known []string) ([]string, in
 				continue
 			}
 		} else if result.output != "" {
-			outputs = append(outputs, result.output)
+			delete(batch.stale, canonicalIndexPath(result.output))
+			batch.outputs = append(batch.outputs, result.output)
 		}
 		completed++
-		s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Processed: completed, Message: fmt.Sprintf("内置转换（%d 协程）：已检查 %d / %d 个文件，跳过 %d 个，耗时 %.1f 秒", workers, completed, len(paths), skipped, time.Since(started).Seconds())})
+		s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Processed: completed, Message: fmt.Sprintf("内置转换（%d 协程）：已检查 %d / %d 个文件，跳过 %d 个，耗时 %.1f 秒", workers, completed, len(paths), batch.skipped, time.Since(started).Seconds())})
 	}
-	log.Printf("转换阶段：workers=%d files=%d skipped=%d elapsed=%.3fs", workers, len(paths), skipped, time.Since(started).Seconds())
+	log.Printf("转换阶段：workers=%d files=%d skipped=%d elapsed=%.3fs", workers, len(paths), batch.skipped, time.Since(started).Seconds())
 	if firstErr != nil {
-		return nil, skipped, firstErr
+		return batch, firstErr
 	}
 	if err := s.ctx.Err(); err != nil {
-		return nil, skipped, err
+		return batch, err
 	}
 	if completed != len(paths) {
-		return nil, skipped, errors.New("旧版 Excel 转换未全部完成，原文件已保留")
+		return batch, errors.New("旧版 Excel 转换未全部完成，原文件已保留")
 	}
-	return outputs, skipped, nil
+	return batch, nil
 }
 
 func (s *FileService) convertGoFile(ctx context.Context, path string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if converted := ConvertedFile(path); converted != "" {
+	digest, err := xlsDigest(path)
+	if err != nil {
+		return "", goConversionError(path, classifyInputError(err))
+	}
+	converted, cachedDigest := convertedFile(path)
+	if converted != "" && cachedDigest == digest {
 		return converted, nil
 	}
 	book, err := xlsimport.ReadFile(ctx, path)
 	if err != nil {
 		return "", goConversionError(path, classifyInputError(err))
+	}
+	if converted != "" {
+		if err := replaceConvertedFile(ctx, book, converted); err != nil {
+			return "", goConversionError(path, err)
+		}
+		return converted, writeConversionMarker(path, converted, digest)
 	}
 	final := strings.TrimSuffix(path, filepath.Ext(path)) + ".xlsx"
 	if _, err := os.Stat(final); err == nil {
@@ -158,11 +183,57 @@ func (s *FileService) convertGoFile(ctx context.Context, path string) (string, e
 		os.Remove(final)
 		return "", err
 	}
-	if err = os.WriteFile(path+".converted", []byte(filepath.Base(final)), 0644); err != nil {
+	if err = writeConversionMarker(path, final, digest); err != nil {
 		os.Remove(final)
 		return "", err
 	}
 	return final, nil
+}
+
+func xlsDigest(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	size, err := io.Copy(hash, io.LimitReader(file, xlsimport.MaxFileBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if size > xlsimport.MaxFileBytes {
+		return "", xlsimport.ErrLimit
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
+}
+
+func replaceConvertedFile(ctx context.Context, book *xlsimport.Workbook, target string) error {
+	work, err := os.MkdirTemp(filepath.Dir(target), ".xls-convert-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(work)
+	output := filepath.Join(work, "converted.xlsx")
+	if err := book.WriteXLSX(ctx, output); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return os.Rename(output, target)
+}
+
+func writeConversionMarker(source, target, digest string) error {
+	file, err := os.CreateTemp(filepath.Dir(source), ".xls-marker-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	_, writeErr := io.WriteString(file, digest+"\n"+filepath.Base(target))
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), source+".converted")
 }
 
 func goConversionError(path string, err error) error {
@@ -175,16 +246,28 @@ func goConversionError(path string, err error) error {
 	return fmt.Errorf("「%s」内置转换未完成：%w；原文件已保留，可在 Excel 中另存为 .xlsx 后上传", filepath.Base(path), err)
 }
 
-// ConvertedFile 检查 .xls 对应的有效已转换 .xlsx 路径，未转换或无效时返回空字符串。
+// ConvertedFile 返回已有的转换产物路径，源文件是否发生变化由转换任务检查。
 func ConvertedFile(path string) string {
+	target, _ := convertedFile(path)
+	return target
+}
+
+func convertedFile(path string) (string, string) {
 	marker, err := os.ReadFile(path + ".converted")
-	if err != nil || len(marker) == 0 || filepath.Base(string(marker)) != string(marker) {
-		return ""
+	if err != nil {
+		return "", ""
 	}
-	target := filepath.Join(filepath.Dir(path), string(marker))
-	info, err := os.Stat(target)
-	if err == nil && info.Mode().IsRegular() && strings.EqualFold(filepath.Ext(target), ".xlsx") {
-		return target
+	name, digest := string(marker), ""
+	if hash, output, found := strings.Cut(name, "\n"); found && len(hash) == sha256.Size*2 {
+		name, digest = output, hash
 	}
-	return ""
+	stem := strings.TrimSuffix(path, filepath.Ext(path))
+	if name != filepath.Base(stem)+".xlsx" && name != filepath.Base(path)+".xlsx" {
+		return "", ""
+	}
+	target := filepath.Join(filepath.Dir(path), name)
+	if info, err := os.Lstat(target); err == nil && info.Mode().IsRegular() {
+		return target, digest
+	}
+	return "", ""
 }

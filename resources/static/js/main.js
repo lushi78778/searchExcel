@@ -225,7 +225,7 @@ document.addEventListener("DOMContentLoaded", () => {
     box.replaceChildren();
     exportRows = [];
     for (const query of queries) {
-      const items = results[query] || [];
+      const items = Array.isArray(results[query]) ? results[query] : [];
       const title = document.createElement("h3");
       title.className = "result-group-title";
       title.textContent = query;
@@ -338,7 +338,10 @@ document.addEventListener("DOMContentLoaded", () => {
       });
       if (token !== queryToken) return;
       renderResults(result.results, queries);
-      const missed = queries.filter((q) => !result.results[q]?.length).length;
+      const missed = queries.filter((q) => {
+        const items = result.results[q];
+        return !Array.isArray(items) || items.length === 0;
+      }).length;
       status(
         "searchStatus",
         "共 " +

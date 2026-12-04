@@ -287,12 +287,18 @@ func TestFormulaCacheTypesAndDateSystem(t *testing.T) {
 		t.Fatal(err)
 	}
 	book.Sheets[0].Cells = append(book.Sheets[0].Cells, xlsimport.Cell{Column: 3, Kind: xlsimport.Number, Number: 1, Format: 14})
+	book.Formats[164] = "yyyy-mm-dd hh:mm"
+	book.Sheets[0].Cells = append(book.Sheets[0].Cells,
+		xlsimport.Cell{Column: 4, Kind: xlsimport.Number, Number: 59.5, Format: 164},
+		xlsimport.Cell{Column: 5, Kind: xlsimport.Number, Number: 0.5, Format: 20},
+		xlsimport.Cell{Column: 6, Kind: xlsimport.Number, Number: 1, Format: 2},
+	)
 	f, err := book.BuildXLSX(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	for axis, want := range map[string]string{"A1": "中文", "B1": "TRUE", "C1": "#DIV/0!", "D1": "01-02-04"} {
+	for axis, want := range map[string]string{"A1": "中文", "B1": "TRUE", "C1": "#DIV/0!", "D1": "01-02-04", "E1": "1904-02-29 12:00", "F1": "12:00", "G1": "1.00"} {
 		got, err := f.GetCellValue("S", axis)
 		if err != nil || got != want {
 			t.Errorf("%s: %q, %v; 期望 %q", axis, got, err, want)

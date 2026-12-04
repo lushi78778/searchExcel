@@ -8,10 +8,10 @@ Windows 7/10 共用构建目前通过 `windows-compat.yml` 手动生成试用附
 
 ## Windows 兼容预发布
 
-预发布使用 `vX.Y.Z-rc.N` 标签，例如 `v2.8.0-rc.1`。提交并推送标签后，从该标签运行兼容工作流：
+预发布使用 `vX.Y.Z-rc.N` 标签，例如 `v2.8.0-rc.2`。提交并推送标签后，从该标签运行兼容工作流：
 
 ```bash
-gh workflow run windows-compat.yml --ref v2.8.0-rc.1
+gh workflow run windows-compat.yml --ref v2.8.0-rc.2
 ```
 
 该流程不自动公开 Release。维护者确认构建及 Windows 检查通过，下载同一次运行的程序包、独立验证工具、`SHA256SUMS` 与报告，核对 `BUILD_INFO.json` 中的源码提交和干净状态后，创建带 `--prerelease --latest=false` 的发布页面。预发布不会替换正式最新版，`release.yml` 的主/次版本触发规则保持不变。
