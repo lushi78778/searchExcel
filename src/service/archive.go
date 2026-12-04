@@ -8,9 +8,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -27,17 +27,19 @@ const (
 
 // ArchiveBudget 跟踪递归解压过程中的字节总量、条目数与文件统计。
 type ArchiveBudget struct {
-	Bytes    int64
-	Entries  int
-	Excel    int
-	Skipped  int
-	Archives int
-	paths    []string
-	broker   *sse.Broker
-	ctx      context.Context
-	worker   fileWorker
-	blocked  map[string]bool
-	publish  sync.Mutex
+	Bytes        int64
+	Entries      int
+	Excel        int
+	Skipped      int
+	Archives     int
+	paths        []string
+	broker       *sse.Broker
+	ctx          context.Context
+	worker       fileWorker
+	blocked      map[string]bool
+	publish      sync.Mutex
+	extracted    int
+	lastProgress time.Time
 }
 
 func ExtractExcel(path, dest string, broker *sse.Broker) error {
@@ -46,6 +48,13 @@ func ExtractExcel(path, dest string, broker *sse.Broker) error {
 }
 
 func extractExcelPaths(path, dest string, budget *ArchiveBudget) ([]string, int, error) {
+	original := budget.worker
+	worker, stop := original.reuse(workerCount("EXTRACT_WORKERS", 4, 8))
+	defer func() {
+		stop()
+		budget.worker = original
+	}()
+	budget.worker = worker
 	if err := ExtractArchive(path, dest, budget, 0); err != nil {
 		return nil, 0, err
 	}
@@ -80,9 +89,10 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 
 	workers := workerCount("EXTRACT_WORKERS", 4, 8)
 	type extractionResult struct {
-		path string
-		skip bool
-		err  error
+		path  string
+		excel bool
+		skip  bool
+		err   error
 	}
 	results := make(chan extractionResult, workers)
 	pending := 0
@@ -96,6 +106,16 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 			budget.blocked[result.path] = true
 			warnFileSkipped(budget.broker, result.path, result.err)
 			return nil
+		}
+		if result.err == nil && result.excel {
+			budget.extracted++
+			if budget.broker != nil && time.Since(budget.lastProgress) >= 600*time.Millisecond {
+				budget.broker.Notify(sse.ProgressUpdate{
+					Step: "extracting", Processed: budget.extracted,
+					Message: fmt.Sprintf("正在解压 ZIP，已提取 %d 个 Excel 文件", budget.extracted),
+				})
+				budget.lastProgress = time.Now()
+			}
 		}
 		return result.err
 	}
@@ -162,7 +182,7 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 			if skip && budget.worker.executable == "" {
 				_ = os.Remove(target)
 			}
-			results <- extractionResult{path: target, skip: skip, err: err}
+			results <- extractionResult{path: target, excel: ext != ".zip", skip: skip, err: err}
 		}(f, target, ext)
 		if ext == ".zip" {
 			if err = drain(); err != nil {
@@ -205,7 +225,7 @@ func (b *ArchiveBudget) extractEntry(f *zip.File, target string) error {
 	}
 	defer os.RemoveAll(stage)
 	staged := filepath.Join(stage, filepath.Base(target))
-	_, err = b.worker.run(b.ctx, "extract", staged, []string{strconv.FormatInt(size, 10)}, io.LimitReader(src, size+1), nil)
+	_, err = b.worker.run(b.ctx, workerRequest{Operation: "extract", Source: staged, Size: size}, io.LimitReader(src, size+1), nil)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,6 @@
-# 搜表 v2.8.0-rc.3 预发布说明
+# 搜表 v2.8.0-rc.4 预发布说明
 
-本次预发布面向 **Windows 7 SP1 64 位与 Windows 10 64 位兼容验收**。两种系统使用同一个程序包，保持纯 Go、解压即用，无需安装 Go、Office、LibreOffice、Docker 或额外运行库。
+本次提供 Windows、macOS 和 Linux 各两个标准包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。程序使用纯 Go，解压即可运行，无需安装 Go、Office、LibreOffice 或 Docker。
 
 **本版为 Pre-release，最终包仍待目标机器验收。** v2.7.0 继续作为正式最新版。请在独立目录测试，使用已备份或合成资料，并核验搜索结果。
 
@@ -17,30 +17,37 @@
 
 ## 本次更新
 
-- Windows 上的单文件解压写入、XLS 转换和 XLSX 读取在独立子进程执行。网页服务和 SQLite 由主进程负责。
-- 文件处理子进程在操作中退出时，程序记录文件名、阶段和退出状态，丢弃该文件的半成品或部分索引，继续整理其他文件。主进程被系统终止的情况仍会中断任务。
-- 启动窗口记录主进程 PID 和每次文件操作的子进程 PID，便于核对系统或安全软件事件。仍使用打过 Win7 补丁的 Go 1.26.11 构建同一个 Windows x64 包。
+- Windows 上按阶段复用文件处理子进程，减少批量导入小表时的启动开销。子进程在操作中退出时，程序会记录并跳过当前文件，撤回它的半成品或部分索引，再继续处理其余文件。
+- SQLite 按批写入关键词索引，减少大表整理期间的临时内存分配。
+- 搜索结果每页呈现 20 项，CSV 分批生成并包含本次查询返回的全部结果。解压期间显示已提取文件数，实时连接正常时降低后台状态查询频率。
 
 ## 下载与使用
 
 | 附件 | 用途 |
 | --- | --- |
-| `searchExcel_windows_amd64_win7_preview.zip` | Win7 SP1 / Win10 共用的主程序，完整解压后双击 `start.bat` |
+| `searchExcel_windows_amd64.zip` | Windows 10 或以上，Intel / AMD x64，双击 `start.bat` |
+| `searchExcel_windows_arm64.zip` | Windows 10 或以上，ARM64，双击 `start.bat` |
+| `searchExcel_darwin_arm64.zip` | macOS 12 或以上，Apple 芯片，双击 `start.command` |
+| `searchExcel_darwin_amd64.zip` | macOS 12 或以上，Intel 芯片，双击 `start.command` |
+| `searchExcel_linux_amd64.zip` | Linux x64，运行 `./start.sh` |
+| `searchExcel_linux_arm64.zip` | Linux ARM64，运行 `./start.sh` |
+| `searchExcel_windows_amd64_win7_preview.zip` | Win7 SP1 / Win10 x64 兼容试用，双击 `start.bat` |
 | `searchExcel_windows_check.zip` | 可选独立检查工具，按随包说明使用 |
-| `SHA256SUMS` | 核对两个 ZIP 的下载完整性 |
+| `SHA256SUMS` | 核对全部 ZIP 的下载完整性 |
 | `windows-check-report.json` | 本次标签构建在 Windows Server 2022 的自动检查报告 |
 
-程序包仅面向 Intel / AMD x86-64。暂不提供该预发布的 32 位、Windows ARM 或其他系统附件。使用期间保留程序窗口；页面没有打开时，将窗口中的本机地址复制到兼容浏览器中。Firefox 115 ESR 已完成开发阶段的 Win7 页面验证；Chrome 109 仍待单独验收，Internet Explorer 不在支持范围内。
+使用期间保留程序窗口。页面没有打开时，将窗口中的本机地址复制到兼容浏览器。Firefox 115 ESR 已完成早期 Win7 开发构建的页面验证，当前包的旧系统浏览器表现仍待复验。
 
 ## 已完成的验证与边界
 
-- 本次标签包由 GitHub Actions 构建，Windows Server 2022 使用实际交付程序检查启动、递归 ZIP、真实 BIFF XLS 转换、单文件跳过、搜索、下载、异常结束后恢复及清空合成资料。程序 SHA-256 见随附验证报告。
+- 六个标准包从同一标签交叉构建并核验附件。GitHub Actions 在 Linux、Windows 和 macOS 上运行源码测试。
+- Windows 兼容包由 GitHub Actions 从同一标签构建，Windows Server 2022 使用实际交付程序检查启动、递归 ZIP、真实 BIFF XLS 转换、单文件跳过、搜索、下载、异常结束后恢复及清空合成资料。程序 SHA-256 见随附验证报告。
 - Windows Server 2022 的回归使用合成资料，在三个文件处理阶段分别终止子进程，检查跳过记录、部分索引回滚以及其余文件可搜索。
-- RC2 有在 Win7 上成功导入、解压和转换的实机反馈，也记录了处理特定文件时进程退出的问题。RC3 仍待在 Win7 SP1 和 Win10 目标机器复验，历史环境见 `docs/WINDOWS_COMPAT.md`。
+- 当前包仍待在 Win7 SP1 和 Win10 低配置目标机器复验。此前的实机反馈和验证环境见 `docs/WINDOWS_COMPAT.md`。
 
 ## 目标机器测试建议
 
-1. 完整解压到有写入权限的独立目录，双击 `start.bat`，确认地址、浏览器连接与正常启动。
+1. 完整解压到有写入权限的独立目录，运行表中对应的启动脚本，确认地址、浏览器连接与正常启动。
 2. 上传一份已备份的递归 ZIP，确认进度正常结束，坏文件被跳过，其余文件继续处理。
 3. 使用已知姓名或编号核验命中行、来源路径、来源下载和 CSV 导出。
 4. 正常停止程序并重新启动，确认已有资料仍可查询。在独立的测试目录试用清空，记录系统版本、补丁、浏览器和内存配置。

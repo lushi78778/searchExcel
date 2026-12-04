@@ -41,9 +41,9 @@ func initializeSchema(db *sql.DB) error {
 const clearSQL = `DELETE FROM cell_keys; DELETE FROM excel_rows; DELETE FROM excel_sheets; DELETE FROM records;`
 
 type indexRow struct {
-	Number int
-	Data   string
-	Keys   []string
+	Number int             `json:"number"`
+	Data   json.RawMessage `json:"data"`
+	Keys   []string        `json:"keys"`
 }
 type indexBatch struct {
 	path, sheet, header string
@@ -110,7 +110,7 @@ func readWorkbook(ctx context.Context, path string, f *excelize.File, emit func(
 					continue
 				}
 				data, _ := json.Marshal(cells)
-				batch.rows = append(batch.rows, indexRow{rowNo, string(data), keys})
+				batch.rows = append(batch.rows, indexRow{rowNo, data, keys})
 				keyCount += len(keys)
 				batchBytes += len(data)
 				count++
@@ -200,7 +200,7 @@ func (w *indexWriter) discardFile(path string) error {
 	return nil
 }
 func (w *indexWriter) write(batch indexBatch) error {
-	batch.path = canonicalIndexPath(batch.path)
+	// Both callers resolve workbook paths before reading their rows.
 	if err := w.beginFile(batch.path); err != nil {
 		return err
 	}
@@ -222,7 +222,7 @@ func (w *indexWriter) write(batch indexBatch) error {
 	}
 	args := make([]any, 0, len(batch.rows)*3)
 	for _, row := range batch.rows {
-		args = append(args, sheetID, row.Number, row.Data)
+		args = append(args, sheetID, row.Number, string(row.Data))
 	}
 	query := "INSERT INTO excel_rows(sheet_id,row_number,data_json) VALUES" + strings.TrimSuffix(strings.Repeat("(?,?,?),", len(batch.rows)), ",") + " RETURNING id,row_number"
 	stmt, err := w.prepare(query)
@@ -248,33 +248,30 @@ func (w *indexWriter) write(batch indexBatch) error {
 	if err != nil {
 		return err
 	}
-	args = nil
-	flush := func() error {
-		if len(args) == 0 {
-			return nil
-		}
-		q := "INSERT INTO cell_keys(value,row_id) VALUES" + strings.TrimSuffix(strings.Repeat("(?,?),", len(args)/2), ",")
-		stmt, err := w.prepare(q)
-		if err != nil {
-			return err
-		}
-		_, err = stmt.Exec(args...)
-		args = nil
-		return err
+	type rowKeys struct {
+		ID   int64    `json:"id"`
+		Keys []string `json:"keys"`
 	}
+	keysByRow := make([]rowKeys, 0, len(batch.rows))
 	for _, row := range batch.rows {
 		id, ok := ids[row.Number]
 		if !ok {
 			return fmt.Errorf("行索引写入不完整")
 		}
-		for _, key := range row.Keys {
-			args = append(args, key, id)
-			if len(args) >= 512 {
-				if err = flush(); err != nil {
-					return err
-				}
-			}
-		}
+		keysByRow = append(keysByRow, rowKeys{ID: id, Keys: row.Keys})
 	}
-	return flush()
+	keysJSON, err := json.Marshal(keysByRow)
+	if err != nil {
+		return err
+	}
+	// Bind a single document for the bounded batch instead of two SQL parameters per key.
+	const insertKeys = `INSERT INTO cell_keys(value,row_id)
+	 SELECT key.value, json_extract(row.value,'$.id')
+	 FROM json_each(?) AS row CROSS JOIN json_each(row.value,'$.keys') AS key`
+	keyStmt, err := w.prepare(insertKeys)
+	if err != nil {
+		return err
+	}
+	_, err = keyStmt.Exec(string(keysJSON))
+	return err
 }

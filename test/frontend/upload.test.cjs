@@ -12,12 +12,13 @@ function page(searchResults = { total_hits: 0, results: {} }) {
     return {
       listeners: {}, children: [], classList: { toggle() {}, add() {}, remove() {} },
       addEventListener(name, callback) { (this.listeners[name] ??= []).push(callback); },
-      removeAttribute() {}, setAttribute() {}, append(...children) { this.children.push(...children); },
+      removeAttribute() {}, setAttribute() {}, click() {}, append(...children) { this.children.push(...children); },
       replaceChildren() { this.children = []; },
       fire(name, event) { return Promise.all((this.listeners[name] ?? []).map(fn => fn(event))); },
     };
   }
-  let init, stream, finishUpload, postCount = 0;
+  let init, stream, finishUpload, idlePoll, csv, postCount = 0, statusCount = 0;
+  const documentEvents = {};
   const timers = new Map();
   let nextTimer = 0;
   const get = id => {
@@ -25,11 +26,13 @@ function page(searchResults = { total_hits: 0, results: {} }) {
     return elements.get(id);
   };
   const response = data => ({ ok: true, json: async () => data });
+  const document = {
+    hidden: false,
+    addEventListener(name, callback) { if (name === "DOMContentLoaded") init = callback; else documentEvents[name] = callback; },
+    getElementById: get, createElement: element,
+  };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../../resources/static/js/main.js"), "utf8"), {
-    document: {
-      addEventListener(name, callback) { if (name === "DOMContentLoaded") init = callback; },
-      getElementById: get, createElement: element, createTextNode: String,
-    },
+    document,
     fetch: async (url, options) => {
       if (url === "/api/search") return response(searchResults);
       if (options.method === "POST") {
@@ -39,16 +42,22 @@ function page(searchResults = { total_hits: 0, results: {} }) {
           options.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
         });
       }
+      statusCount++;
       return response({ writable: true, xls_available: true, indexed_files: 0, job: { running: false } });
     },
     window: {}, AbortController, FormData: class { append() {} },
     EventSource: class { constructor() { stream = this; } },
-    setInterval() {},
+    Blob: class { constructor(parts) { csv = parts.join(""); } },
+    URL: { createObjectURL() { return "blob:fixture"; }, revokeObjectURL() {} },
+    setInterval(callback) { idlePoll = callback; },
     setTimeout(callback, milliseconds) { timers.set(++nextTimer, { callback, milliseconds }); return nextTimer; },
     clearTimeout(id) { timers.delete(id); },
   });
   init();
   return { get, get stream() { return stream; }, get posts() { return postCount; },
+    get statusCalls() { return statusCount; }, get csv() { return csv; },
+    poll() { idlePoll(); },
+    visibility(hidden) { document.hidden = hidden; documentEvents.visibilitychange(); },
     complete() { finishUpload.resolve(response({})); },
     disconnect() { finishUpload.reject(new Error("connection reset")); },
     expire(milliseconds) {
@@ -126,7 +135,72 @@ test("无命中的对象属性名不会打断批量结果，命中的同名关�
   const p = page({ total_hits: 1, results: { toString: [item] } });
   p.get("searchInput").value = "constructor\ntoString\nhasOwnProperty";
   await p.get("searchButton").fire("click");
-  assert.match(p.get("searchStatus").textContent, /展示 1 条结果，2 个关键词未找到/);
+  assert.match(p.get("searchStatus").textContent, /返回 1 条结果，2 个关键词未找到/);
   assert.equal(p.get("resultsContainer").children.filter(child => child.className === "result-item").length, 1);
   assert.equal(p.get("exportButton").hidden, false);
+});
+
+test("分页只渲染当前页，CSV 包含未翻到的结果", async () => {
+  const fixtures = Array.from({ length: 42 }, (_, i) => ({
+    file_path: "/tmp/fixture-" + (i + 1) + ".xlsx", sheet_name: "Sheet1",
+    header: ["编号", "说明"], data_row: ["001234", "样本 " + (i + 1)],
+  }));
+  const p = page({ total_hits: 42, results: { "001234": fixtures } });
+  p.get("searchInput").value = "001234\n未命中";
+  await p.get("searchButton").fire("click");
+  const cards = () => p.get("resultsContainer").children.filter(child => child.className === "result-item");
+  assert.equal(cards().length, 20);
+  assert.equal(p.get("resultPageLabel").textContent, "第 1 / 3 页");
+  assert.equal(p.get("resultPrevious").disabled, true);
+  assert.equal(p.csv, undefined);
+  await p.get("resultNext").fire("click");
+  assert.equal(cards()[0].children[0].children[0].textContent, "fixture-21.xlsx");
+  await p.get("resultNext").fire("click");
+  assert.equal(cards().length, 2);
+  assert.equal(p.get("resultNext").disabled, true);
+  assert.ok(p.get("resultsContainer").children.some(child => child.className === "no-result"));
+  await p.get("resultPrevious").fire("click");
+  assert.equal(cards().length, 20);
+  await p.get("exportButton").fire("click");
+  assert.ok(p.csv.startsWith('\uFEFF"关键词"'));
+  assert.equal(p.csv.split("\r\n").length, 43);
+  assert.match(p.csv, /"001234","\/tmp\/fixture-42\.xlsx"/);
+});
+
+test("实时连接正常时降低轮询频率，失联和重新打开页面时补查", async () => {
+  const p = page();
+  await tick();
+  p.stream.onopen();
+  await tick();
+  const onlineCalls = p.statusCalls;
+  for (let i = 0; i < 9; i++) p.poll();
+  assert.equal(p.statusCalls, onlineCalls);
+  p.poll();
+  await tick();
+  assert.equal(p.statusCalls, onlineCalls + 1);
+  p.stream.onerror();
+  await tick();
+  assert.equal(p.statusCalls, onlineCalls + 2);
+  p.visibility(true);
+  p.poll();
+  assert.equal(p.statusCalls, onlineCalls + 2);
+  p.visibility(false);
+  await tick();
+  assert.equal(p.statusCalls, onlineCalls + 3);
+});
+
+test("大量结果的导出分批生成并及时恢复按钮", async () => {
+  const item = { file_path: "/tmp/fixture.xlsx", sheet_name: "Sheet1", header: ["编号"], data_row: ["001234"] };
+  const p = page({ total_hits: 120, results: { "001234": Array.from({ length: 120 }, () => item) } });
+  p.get("searchInput").value = "001234";
+  await p.get("searchButton").fire("click");
+  const button = p.get("exportButton");
+  const exporting = button.fire("click");
+  assert.equal(button.disabled, true);
+  assert.match(button.textContent, /正在生成/);
+  assert.equal(p.csv, undefined);
+  p.expire(0);
+  await exporting;
+  assert.equal(button.disabled, false);
+  assert.equal(p.csv.split("\r\n").length, 121);
 });

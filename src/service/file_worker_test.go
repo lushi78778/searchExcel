@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,43 +23,40 @@ func TestFileWorkerHelper(t *testing.T) {
 	if flag < 0 {
 		return
 	}
-	args := os.Args[flag+1:]
-	operation, path := args[0], args[1]
-	if !strings.HasPrefix(filepath.Base(path), "stop-"+operation) {
-		if err := RunFileWorker(args, os.Stdin, os.Stdout); err != nil {
-			t.Fatal(err)
+	err := serveFileWorker(os.Stdin, os.Stdout, func(req workerRequest, payload io.Reader, encoder *json.Encoder) workerFrame {
+		if !strings.HasPrefix(filepath.Base(req.Source), "stop-"+req.Operation) {
+			return handleWorkerRequest(req, payload, encoder)
 		}
-		os.Exit(0)
-	}
-	encoder := json.NewEncoder(os.Stdout)
-	if err := encoder.Encode(workerFrame{Ready: true}); err != nil {
-		t.Fatal(err)
-	}
-	switch operation {
-	case "extract":
-		if err := os.WriteFile(path, []byte("partial extraction"), 0600); err != nil {
-			t.Fatal(err)
+		switch req.Operation {
+		case "extract":
+			if err := os.WriteFile(req.Source, []byte("partial extraction"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		case "convert":
+			if err := os.WriteFile(req.Output, []byte("partial conversion"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		case "index":
+			err := readIndexFile(context.Background(), req.Source, req.Output, func(batch indexBatch) error {
+				return encoder.Encode(workerFrame{Sheet: batch.sheet, Header: batch.header, Rows: batch.rows})
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
-	case "convert":
-		if err := os.WriteFile(args[2], []byte("partial conversion"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	case "index":
-		err := readIndexFile(context.Background(), path, args[2], func(batch indexBatch) error {
-			return encoder.Encode(workerFrame{Sheet: batch.sheet, Header: batch.header, Rows: batch.rows})
-		})
+		process, err := os.FindProcess(os.Getpid())
 		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	process, err := os.FindProcess(os.Getpid())
+		if err := process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		select {}
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	select {}
+	os.Exit(0)
 }
 
 func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
@@ -154,10 +152,60 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 
 func TestUnavailableWorkerIsATaskError(t *testing.T) {
 	worker := fileWorker{executable: filepath.Join(t.TempDir(), "missing-worker.exe")}
-	_, err := worker.run(context.Background(), "index", "workbook.xlsx", nil, nil, nil)
+	_, err := worker.run(context.Background(), workerRequest{Operation: "index", Source: "workbook.xlsx"}, nil, nil)
 	var setup *workerSetupError
 	if !errors.As(err, &setup) || skipFileError(err) {
 		t.Fatalf("子进程无法启动时应报告任务错误：%v", err)
+	}
+}
+
+func TestWorkerReusesProcessAndRestartsAfterIdleExit(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := fileWorker{executable: executable, prefix: []string{"-test.run=^TestFileWorkerHelper$", "--"}}
+	worker, stop := base.reuse(1)
+	defer stop()
+	dir := t.TempDir()
+	ctx := context.Background()
+	req := workerRequest{Operation: "extract", Source: filepath.Join(dir, "one.xlsx"), Size: 3}
+	if _, err := worker.run(ctx, req, strings.NewReader("one"), nil); err != nil {
+		t.Fatal(err)
+	}
+	process := <-worker.idle
+	worker.idle <- process
+	// The existing file rejects the write. The full payload must be drained.
+	if _, err := worker.run(ctx, req, strings.NewReader("bad"), nil); err == nil {
+		t.Fatal("expected existing target error")
+	}
+	req.Source = filepath.Join(dir, "two.xlsx")
+	if _, err := worker.run(ctx, req, strings.NewReader("two"), nil); err != nil {
+		t.Fatal(err)
+	}
+	retained := <-worker.idle
+	worker.idle <- retained
+	if retained != process || retained.jobs != 3 {
+		t.Fatal("normal and rejected requests must reuse the same worker")
+	}
+	if err := process.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	var frame workerFrame
+	if err := process.output.Decode(&frame); err != io.EOF {
+		t.Fatalf("expected idle worker to close its pipe: %v", err)
+	}
+	req.Source = filepath.Join(dir, "three.xlsx")
+	if _, err := worker.run(ctx, req, strings.NewReader("new"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(req.Source); err != nil || string(got) != "new" {
+		t.Fatalf("retry after idle worker exit: %q %v", got, err)
+	}
+	replacement := <-worker.idle
+	worker.idle <- replacement
+	if replacement == process {
+		t.Fatal("dead worker was retained")
 	}
 }
 

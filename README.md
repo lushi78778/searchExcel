@@ -8,7 +8,7 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
-**Windows 兼容预发布：[v2.8.0-rc.3](https://github.com/lushi78778/searchExcel/releases/tag/v2.8.0-rc.3)。同一个 Windows 64 位包面向 Win7 SP1 / Win10 验收，此版将单文件处理与网页服务分到不同进程，仍待目标机器复验。**
+**全平台预发布 [v2.8.0-rc.4](https://github.com/lushi78778/searchExcel/releases/tag/v2.8.0-rc.4)** 提供 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。
 
 ## 第一次使用
 
@@ -50,7 +50,7 @@
 - **第一行是表头**：每个工作表的第一行用于展示列名，不参与搜索。
 - **单文件失败继续处理**：无法解析、不支持转换、被移动、删除、隔离、拒绝访问或占用的文件会记录原因并跳过，其余正常文件继续处理。无法解析的原件会保留。
 - **不同批次分别保存**：重复上传会建立新批次。相同内容可能来自不同文件或不同批次，请查看完整路径。同一实际文件的相对路径、绝对路径和符号链接别名会统一去重。
-- **结果可以带走**：命中结果显示工作表和整行数据，可以下载来源文件或导出 CSV。
+- **结果可以带走**：命中结果按页显示工作表和整行数据，可以下载来源文件或将本次返回的全部结果导出为 CSV。
 
 | 限制 | 当前规则 |
 | --- | --- |

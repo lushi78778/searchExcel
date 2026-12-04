@@ -135,8 +135,9 @@ func TestIndexShortValuesDedupAndReplacement(t *testing.T) {
 	ss := testSearcher(t)
 	f := excelize.NewFile()
 	defer f.Close()
-	_ = f.SetSheetRow("Sheet1", "A1", &[]string{"姓名", "编号", "重复编号"})
-	_ = f.SetSheetRow("Sheet1", "A2", &[]string{"张三", "A+B", "A+B"})
+	literal := `编号 "0012"\样本<&>`
+	_ = f.SetSheetRow("Sheet1", "A1", &[]string{"姓名", "编号", "重复编号", "特殊值"})
+	_ = f.SetSheetRow("Sheet1", "A2", &[]string{"张三", "A+B", "A+B", literal})
 	index := func() {
 		tx, err := ss.GetDB().Begin()
 		if err != nil {
@@ -152,22 +153,25 @@ func TestIndexShortValuesDedupAndReplacement(t *testing.T) {
 	}
 	index()
 	index()
-	results, hits, err := ss.SearchByID(" 张三 \n张三\nA+B\n不存在")
+	results, hits, err := ss.SearchByID(" 张三 \n张三\nA+B\n不存在\n" + literal)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hits != 2 || len(results["张三"]) != 1 || len(results["A+B"]) != 1 {
+	if hits != 3 || len(results["张三"]) != 1 || len(results["A+B"]) != 1 || len(results[literal]) != 1 {
 		t.Fatalf("unexpected hits: %d, %#v", hits, results)
+	}
+	if row := results[literal][0].DataRow; len(row) != 4 || row[3] != literal {
+		t.Fatalf("unexpected row for escaped key: %#v", row)
 	}
 	var count int
 	_ = ss.GetDB().QueryRow("SELECT COUNT(*) FROM cell_keys").Scan(&count)
-	if count != 2 {
+	if count != 3 {
 		t.Fatalf("duplicate records: %d", count)
 	}
-	_ = f.SetSheetRow("Sheet1", "A2", &[]string{"李四", "B", "B"})
+	_ = f.SetSheetRow("Sheet1", "A2", &[]string{"李四", "B", "B", ""})
 	index()
-	r, _, _ := ss.SearchByID("张三\n李四\nB")
-	if len(r["张三"]) != 0 || len(r["B"]) != 1 {
+	r, _, _ := ss.SearchByID("张三\n李四\nB\n" + literal)
+	if len(r["张三"]) != 0 || len(r[literal]) != 0 || len(r["B"]) != 1 {
 		t.Fatal("reindex did not replace old values")
 	}
 }

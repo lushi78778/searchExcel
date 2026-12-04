@@ -95,6 +95,8 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
 	workers := min(workerCount("INDEX_WORKERS", 4, 8), max(1, len(paths)))
+	worker, stop := s.worker.reuse(workers)
+	defer stop()
 	jobs := make(chan string)
 	batches := make(chan indexBatch, workers*2)
 	var wg sync.WaitGroup
@@ -114,7 +116,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 				if ctx.Err() != nil {
 					return
 				}
-				readErr := s.readFile(ctx, path, emit)
+				readErr := readFile(ctx, worker, path, emit)
 				skipped := readErr != nil && skipFileError(readErr)
 				if err := emit(indexBatch{path: path, done: true, skipped: skipped, err: readErr}); err != nil {
 					return
@@ -245,8 +247,8 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 	return nil
 }
 
-func (s *IndexerService) readFile(ctx context.Context, path string, emit func(indexBatch) error) error {
-	if s.worker.executable == "" {
+func readFile(ctx context.Context, worker fileWorker, path string, emit func(indexBatch) error) error {
+	if worker.executable == "" {
 		return readIndexFile(ctx, path, "", emit)
 	}
 	work, err := os.MkdirTemp("", "searchExcel-index-")
@@ -254,7 +256,7 @@ func (s *IndexerService) readFile(ctx context.Context, path string, emit func(in
 		return &workerSetupError{cause: fmt.Errorf("无法创建索引临时目录：%w", err)}
 	}
 	defer os.RemoveAll(work)
-	_, err = s.worker.run(ctx, "index", path, []string{work}, nil, func(frame workerFrame) error {
+	_, err = worker.run(ctx, workerRequest{Operation: "index", Source: path, Output: work}, nil, func(frame workerFrame) error {
 		return emit(indexBatch{path: path, sheet: frame.Sheet, header: frame.Header, rows: frame.Rows})
 	})
 	return err

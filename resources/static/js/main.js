@@ -2,16 +2,22 @@
 document.addEventListener("DOMContentLoaded", () => {
   if (window.searchExcelBrowserSupported === false) return;
   const $ = (id) => document.getElementById(id);
+  const resultsPerPage = 20;
   let running = false,
     uploading = false,
     searching = false,
-    lastUpdate = 0,
+    lastJob,
     lastMessage = "",
-    exportRows = [],
+    resultGroups = [],
+    resultPage = 1,
+    resultPageCount = 1,
     queryToken = 0;
   let serverWritable = true,
     lastStats = "尚未导入资料",
-    polling = false;
+    polling = false,
+    refreshAfterPoll = false,
+    streaming = false,
+    idleStatusTicks = 0;
   function status(id, message, type = "") {
     $(id).textContent = message;
     $(id).className = "status " + type;
@@ -36,7 +42,7 @@ document.addEventListener("DOMContentLoaded", () => {
       message;
     box.append(row);
     while (box.children.length > 150) box.firstElementChild.remove();
-    box.scrollTop = box.scrollHeight;
+    if (box.offsetParent !== null) box.scrollTop = box.scrollHeight;
   }
   // 统一处理接口错误，向用户提供可以采取行动的中文提示。
   async function request(url, options = {}, timeoutMs = 10 * 60 * 1000) {
@@ -76,10 +82,15 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   // 忽略过期快照，刷新页面或重新连接后仍能恢复当前进度。
   function renderJob(job) {
-    if (!job || (job.updated && job.updated < lastUpdate)) return;
+    if (!job || (job.updated || 0) < (lastJob?.updated || 0)) return;
+    if (lastJob && job.updated === lastJob.updated &&
+        job.message === lastJob.message && job.step === lastJob.step &&
+        job.level === lastJob.level && job.running === lastJob.running &&
+        job.total === lastJob.total && job.processed === lastJob.processed) return;
     const wasRunning = running;
     running = !!job.running;
-    if (job.updated) lastUpdate = job.updated;
+    lastJob = job;
+    $("libraryStats").textContent = running ? "正在整理资料…" : lastStats;
     $("jobProgress").hidden = !running && job.step !== "finished";
     if (job.step) {
       const pct =
@@ -107,7 +118,10 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
     lock();
-    if (wasRunning && !running) refresh();
+    if (wasRunning && !running) {
+      if (polling) refreshAfterPoll = true;
+      else refresh();
+    }
   }
   async function refresh() {
     if (polling) return;
@@ -125,6 +139,7 @@ document.addEventListener("DOMContentLoaded", () => {
         );
       $("environmentHint").hidden = hints.length === 0;
       $("environmentHint").textContent = hints.join(" ");
+      if ((data.job.updated || 0) < (lastJob?.updated || 0)) return;
       if (!data.job.running)
         lastStats = data.indexed_files
           ? data.indexed_files + " 个文件可搜索"
@@ -139,10 +154,14 @@ document.addEventListener("DOMContentLoaded", () => {
       $("connectionStatus").className = "connection offline";
     } finally {
       polling = false;
+      if (refreshAfterPoll) {
+        refreshAfterPoll = false;
+        refresh();
+      }
     }
   }
   async function upload(file) {
-    if (!file || running || uploading) return;
+    if (!file || running || uploading || !serverWritable) return;
     if (!/\.zip$/i.test(file.name)) {
       status(
         "uploadStatus",
@@ -207,25 +226,26 @@ document.addEventListener("DOMContentLoaded", () => {
   // 只创建文本节点和高亮节点，表格内容不能被当作 HTML 执行。
   function markCell(td, value, query) {
     const text = String(value ?? "");
-    const needle = query.toLocaleLowerCase();
-    const lower = text.toLocaleLowerCase();
-    let pos = 0,
-      hit;
-    while ((hit = lower.indexOf(needle, pos)) !== -1 && needle) {
-      td.append(document.createTextNode(text.slice(pos, hit)));
+    if (text.trim() === query) {
       const mark = document.createElement("mark");
-      mark.textContent = text.slice(hit, hit + query.length);
+      mark.textContent = text;
       td.append(mark);
-      pos = hit + query.length;
+    } else {
+      td.textContent = text;
     }
-    td.append(document.createTextNode(text.slice(pos)));
   }
-  function renderResults(results, queries) {
+  function renderResultPage() {
     const box = $("resultsContainer");
     box.replaceChildren();
-    exportRows = [];
-    for (const query of queries) {
-      const items = Array.isArray(results[query]) ? results[query] : [];
+    const start = (resultPage - 1) * resultsPerPage;
+    const end = start + resultsPerPage;
+    let offset = 0;
+    for (const { query, items } of resultGroups) {
+      const size = Math.max(1, items.length);
+      const from = Math.max(0, start - offset);
+      const to = Math.min(size, end - offset);
+      offset += size;
+      if (from >= to) continue;
       const title = document.createElement("h3");
       title.className = "result-group-title";
       title.textContent = query;
@@ -235,7 +255,7 @@ document.addEventListener("DOMContentLoaded", () => {
           items.length +
           " 条" +
           (items.length === 200
-            ? "（最多展示 200 条，请使用更具体的关键词）"
+            ? "（每个关键词最多返回 200 条）"
             : "")
         : "未找到";
       title.append(count);
@@ -247,7 +267,7 @@ document.addEventListener("DOMContentLoaded", () => {
           "没有匹配的整格内容。请检查关键词是否完整，以及文件是否已处理完成。";
         box.append(tip);
       }
-      for (const item of items) {
+      for (const item of items.slice(from, to)) {
         const card = document.createElement("article");
         card.className = "result-item";
         const source = document.createElement("div");
@@ -292,17 +312,25 @@ document.addEventListener("DOMContentLoaded", () => {
         wrap.append(table);
         card.append(wrap);
         box.append(card);
-        exportRows.push([
-          query,
-          item.file_path,
-          item.sheet_name,
-          JSON.stringify(item.header),
-          JSON.stringify(item.data_row),
-        ]);
       }
     }
-    $("exportButton").hidden = exportRows.length === 0;
+    $("resultPager").hidden = resultPageCount <= 1;
+    $("resultPageLabel").textContent = "第 " + resultPage + " / " + resultPageCount + " 页";
+    $("resultPrevious").disabled = resultPage <= 1;
+    $("resultNext").disabled = resultPage >= resultPageCount;
   }
+  $("resultPrevious").addEventListener("click", () => {
+    if (resultPage > 1) {
+      resultPage--;
+      renderResultPage();
+    }
+  });
+  $("resultNext").addEventListener("click", () => {
+    if (resultPage < resultPageCount) {
+      resultPage++;
+      renderResultPage();
+    }
+  });
   async function search() {
     if (searching || running || uploading) return;
     const queries = [
@@ -337,17 +365,22 @@ document.addEventListener("DOMContentLoaded", () => {
         body: JSON.stringify({ query: queries.join("\n") }),
       });
       if (token !== queryToken) return;
-      renderResults(result.results, queries);
-      const missed = queries.filter((q) => {
-        const items = result.results[q];
-        return !Array.isArray(items) || items.length === 0;
-      }).length;
+      resultGroups = queries.map((query) => ({
+        query,
+        items: Array.isArray(result.results[query]) ? result.results[query] : [],
+      }));
+      const missed = resultGroups.filter(({ items }) => !items.length).length;
+      const matched = resultGroups.reduce((count, { items }) => count + items.length, 0);
+      resultPage = 1;
+      resultPageCount = Math.ceil((matched + missed) / resultsPerPage);
+      renderResultPage();
+      $("exportButton").hidden = matched === 0;
       status(
         "searchStatus",
         "共 " +
           queries.length +
-          " 个关键词，展示 " +
-          result.total_hits +
+          " 个关键词，返回 " +
+          matched +
           " 条结果" +
           (missed ? "，" + missed + " 个关键词未找到" : "") +
           "。",
@@ -405,7 +438,9 @@ document.addEventListener("DOMContentLoaded", () => {
       status("managementStatus", data.message, "success");
       $("resultsContainer").replaceChildren();
       $("exportButton").hidden = true;
-      exportRows = [];
+      $("resultPager").hidden = true;
+      resultGroups = [];
+      resultPage = resultPageCount = 1;
       status("searchStatus", "");
       await refresh();
     } catch (e) {
@@ -416,35 +451,71 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   // 为 CSV 中可能被识别为公式的内容加上文本前缀。
-  $("exportButton").addEventListener("click", () => {
+  $("exportButton").addEventListener("click", async () => {
+    const button = $("exportButton");
+    if (button.disabled) return;
+    button.disabled = true;
+    button.textContent = "正在生成 CSV…";
+    const token = queryToken;
     const escape = (value) => {
       let s = String(value);
       if (/^[=+@\t\r-]/.test(s)) s = "'" + s;
       return '"' + s.replaceAll('"', '""') + '"';
     };
-    const rows = [
-      ["关键词", "文件路径", "工作表", "表头", "整行内容"],
-      ...exportRows,
-    ];
-    const blob = new Blob(
-      ["\uFEFF" + rows.map((r) => r.map(escape).join(",")).join("\r\n")],
-      { type: "text/csv;charset=utf-8;" },
-    );
-    const url = URL.createObjectURL(blob),
-      a = document.createElement("a");
-    a.href = url;
-    a.download = "搜表结果-" + new Date().toLocaleDateString("sv-SE") + ".csv";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    try {
+      const header = ["关键词", "文件路径", "工作表", "表头", "整行内容"];
+      const parts = ["\uFEFF" + header.map(escape).join(",")];
+      for (const { query, items } of resultGroups) {
+        for (const item of items) {
+          const row = [query, item.file_path, item.sheet_name,
+            JSON.stringify(item.header), JSON.stringify(item.data_row)];
+          parts.push("\r\n" + row.map(escape).join(","));
+          if (parts.length % 100 === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            if (token !== queryToken) return;
+          }
+        }
+      }
+      const blob = new Blob(parts, { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob),
+        a = document.createElement("a");
+      a.href = url;
+      a.download = "搜表结果-" + new Date().toLocaleDateString("sv-SE") + ".csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      status("searchStatus", "无法导出 CSV，请缩小查询范围后重试", "error");
+    } finally {
+      button.disabled = false;
+      button.textContent = "导出结果 CSV";
+    }
   });
   // 实时推送负责即时反馈，定时状态查询负责断线补偿。
   const stream = new EventSource("/api/system/progress");
+  stream.onopen = () => {
+    streaming = true;
+    lastJob = undefined;
+    idleStatusTicks = 0;
+    refresh();
+  };
   stream.onmessage = (e) => {
     try {
       renderJob(JSON.parse(e.data));
     } catch {}
   };
-  stream.onerror = () => refresh();
+  stream.onerror = () => {
+    streaming = false;
+    if (!document.hidden) refresh();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refresh();
+  });
   refresh();
-  setInterval(refresh, 3000);
+  setInterval(() => {
+    if (document.hidden) return;
+    if (!streaming || ++idleStatusTicks >= 10) {
+      idleStatusTicks = 0;
+      refresh();
+    }
+  }, 3000);
 });

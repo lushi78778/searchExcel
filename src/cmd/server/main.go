@@ -12,7 +12,7 @@ import (
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == service.FileWorkerFlag {
-		if err := service.RunFileWorker(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+		if err := service.RunFileWorker(os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
 		return

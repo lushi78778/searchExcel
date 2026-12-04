@@ -71,6 +71,8 @@ func (s *FileService) convertDirectory(dir string, known []string) (conversionBa
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
 	workers := min(workerCount("CONVERT_WORKERS", 2, 4), len(paths))
+	worker, stop := s.worker.reuse(workers)
+	defer stop()
 	jobs := make(chan string)
 	type result struct {
 		path, output string
@@ -86,7 +88,7 @@ func (s *FileService) convertDirectory(dir string, known []string) (conversionBa
 				if ctx.Err() != nil {
 					return
 				}
-				output, err := s.convertGoFile(ctx, path)
+				output, err := s.convertGoFile(ctx, worker, path)
 				select {
 				case results <- result{path, output, err}:
 				case <-ctx.Done():
@@ -145,12 +147,12 @@ func (s *FileService) convertDirectory(dir string, known []string) (conversionBa
 	return batch, nil
 }
 
-func (s *FileService) convertGoFile(ctx context.Context, path string) (string, error) {
+func (s *FileService) convertGoFile(ctx context.Context, worker fileWorker, path string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if s.worker.executable != "" {
-		return s.convertInWorker(ctx, path)
+	if worker.executable != "" {
+		return s.convertInWorker(ctx, worker, path)
 	}
 	digest, err := xlsDigest(path)
 	if err != nil {
@@ -193,7 +195,7 @@ func (s *FileService) convertGoFile(ctx context.Context, path string) (string, e
 	return final, nil
 }
 
-func (s *FileService) convertInWorker(ctx context.Context, path string) (string, error) {
+func (s *FileService) convertInWorker(ctx context.Context, worker fileWorker, path string) (string, error) {
 	converted, cachedDigest := convertedFile(path)
 	work, err := os.MkdirTemp(filepath.Dir(path), ".xls-convert-")
 	if err != nil {
@@ -201,7 +203,7 @@ func (s *FileService) convertInWorker(ctx context.Context, path string) (string,
 	}
 	defer os.RemoveAll(work)
 	staged := filepath.Join(work, filepath.Base(path)+".xlsx")
-	result, err := s.worker.run(ctx, "convert", path, []string{staged, cachedDigest}, nil, nil)
+	result, err := worker.run(ctx, workerRequest{Operation: "convert", Source: path, Output: staged, Digest: cachedDigest}, nil, nil)
 	if err != nil {
 		return "", goConversionError(path, err)
 	}

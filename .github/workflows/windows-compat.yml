@@ -47,7 +47,7 @@ jobs:
       - name: 在 Windows 回归单文件进程中断
         env:
           CGO_ENABLED: '0'
-        run: go test -count=1 -run 'TestImportContinuesAfterFileWorkersAreTerminated|TestUnavailableWorkerIsATaskError' ./src/service
+        run: go test -count=1 -run 'TestImportContinuesAfterFileWorkersAreTerminated|TestUnavailableWorkerIsATaskError|TestWorkerReusesProcessAndRestartsAfterIdleExit' ./src/service
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: windows-compat-preview
