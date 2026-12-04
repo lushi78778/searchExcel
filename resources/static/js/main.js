@@ -34,7 +34,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   function log(message, type = "", timeText = "") {
     const box = $("logContainer");
-    if (box.firstElementChild?.className === "muted") box.replaceChildren();
+    if (box.firstElementChild && box.firstElementChild.className === "muted") box.replaceChildren();
     const row = document.createElement("p");
     row.className = type;
     const stamp =
@@ -59,7 +59,7 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         const headers = { "X-Requested-With": "searchExcel", ...(options.headers || {}) };
         response = await fetch(url, { ...options, headers, signal: controller.signal });
-      } catch {
+      } catch (err) {
         throw new Error(
           timedOut
             ? "请求等待超时，请稍后查看处理状态"
@@ -69,7 +69,7 @@ document.addEventListener("DOMContentLoaded", () => {
       let data;
       try {
         data = await response.json();
-      } catch {
+      } catch (err) {
         throw new Error(
           timedOut
             ? "请求等待超时，请稍后查看处理状态"
@@ -84,7 +84,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   // 忽略过期快照，刷新页面或重新连接后仍能恢复当前进度。
   function renderJob(job) {
-    if (!job || (job.updated || 0) < (lastJob?.updated || 0)) return;
+    const prevUpdated = lastJob && lastJob.updated ? lastJob.updated : 0;
+    if (!job || (job.updated || 0) < prevUpdated) return;
     if (lastJob && job.updated === lastJob.updated &&
         job.message === lastJob.message && job.step === lastJob.step &&
         job.level === lastJob.level && job.running === lastJob.running &&
@@ -160,7 +161,8 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         }
       }
-      if ((data.job.updated || 0) < (lastJob?.updated || 0)) return;
+      const prevUpdated = lastJob && lastJob.updated ? lastJob.updated : 0;
+      if ((data.job.updated || 0) < prevUpdated) return;
       if (!data.job.running)
         lastStats = data.indexed_files
           ? data.indexed_files + " 个文件可搜索"
@@ -246,7 +248,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   // 只创建文本节点和高亮节点，表格内容不能被当作 HTML 执行。
   function markCell(td, value, query) {
-    const text = String(value ?? "");
+    const text = String(value === undefined || value === null ? "" : value);
     if (text.trim() === query) {
       const mark = document.createElement("mark");
       mark.textContent = text;
@@ -258,6 +260,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function renderResultPage() {
     const box = $("resultsContainer");
     box.replaceChildren();
+    const target = document.createDocumentFragment ? document.createDocumentFragment() : box;
     const start = (resultPage - 1) * resultsPerPage;
     const end = start + resultsPerPage;
     let offset = 0;
@@ -280,13 +283,13 @@ document.addEventListener("DOMContentLoaded", () => {
             : "")
         : "未找到";
       title.append(count);
-      box.append(title);
+      target.append(title);
       if (!items.length) {
         const tip = document.createElement("p");
         tip.className = "no-result";
         tip.textContent =
           "没有匹配的整格内容。请检查关键词是否完整，以及文件是否已处理完成。";
-        box.append(tip);
+        target.append(tip);
       }
       for (const item of items.slice(from, to)) {
         const card = document.createElement("article");
@@ -335,9 +338,10 @@ document.addEventListener("DOMContentLoaded", () => {
         table.append(thead, tbody);
         wrap.append(table);
         card.append(wrap);
-        box.append(card);
+        target.append(card);
       }
     }
+    if (target !== box) box.append(target);
     $("resultPager").hidden = resultPageCount <= 1;
     $("resultPageLabel").textContent = "第 " + resultPage + " / " + resultPageCount + " 页";
     $("resultPrevious").disabled = resultPage <= 1;
@@ -507,7 +511,7 @@ document.addEventListener("DOMContentLoaded", () => {
       a.download = "搜表结果-" + new Date().toLocaleDateString("sv-SE") + ".csv";
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
+    } catch (err) {
       status("searchStatus", "无法导出 CSV，请缩小查询范围后重试", "error");
     } finally {
       button.disabled = false;
@@ -525,7 +529,7 @@ document.addEventListener("DOMContentLoaded", () => {
   stream.onmessage = (e) => {
     try {
       renderJob(JSON.parse(e.data));
-    } catch {}
+    } catch (err) {}
   };
   stream.onerror = () => {
     streaming = false;

@@ -137,8 +137,8 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 	}
 	name := filepath.Base(strings.ReplaceAll(file.Filename, "\\", "/"))
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	if len([]rune(stem)) > 50 {
-		stem = string([]rune(stem)[:50])
+	if len([]rune(stem)) > 20 {
+		stem = string([]rune(stem)[:20])
 	}
 	stem = strings.ReplaceAll(stem, "*", "_")
 	dest, err = os.MkdirTemp(root, "导入-"+stem+"-")

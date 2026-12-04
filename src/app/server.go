@@ -22,6 +22,7 @@ import (
 
 // Run 装配业务服务、挂载路由、启动 HTTP 服务并处理优雅停机。
 func Run(ctx context.Context, configPath string) {
+	disableConsoleQuickEdit()
 	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 

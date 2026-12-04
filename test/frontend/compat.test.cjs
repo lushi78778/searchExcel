@@ -40,3 +40,16 @@ test("浏览器能力不足时主程序不发请求", () => {
   });
   assert.doesNotThrow(init);
 });
+
+test("缺少原生 replaceChildren 与 replaceAll 的 Chromium 66~85 内核自动注入垫片并支持运行", () => {
+  const window = { fetch() {}, AbortController, EventSource() {}, Promise, Set, Element: function () {} };
+  const context = vm.createContext({ window });
+  vm.runInContext("delete String.prototype.replaceAll;", context);
+  vm.runInContext(script, context);
+  assert.equal(window.searchExcelBrowserSupported, true);
+  assert.equal(typeof window.Element.prototype.replaceChildren, "function");
+  assert.equal(vm.runInContext('"a\\"b\\"c".replaceAll(\'"\', \'""\')', context), 'a""b""c');
+
+  const mainSource = fs.readFileSync(path.join(__dirname, "../../resources/static/js/main.js"), "utf8");
+  assert.equal(/\?\.|\?\?/.test(mainSource), false);
+});
