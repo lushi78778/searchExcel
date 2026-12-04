@@ -8,11 +8,11 @@ Windows 7/10 共用构建目前通过 `windows-compat.yml` 手动生成试用附
 
 ## 全平台预发布
 
-预发布使用 `vX.Y.Z-rc.N` 标签，例如 `v2.8.0-rc.5`；补丁小版本使用 `vX.Y.Z` 标签，例如 `v2.8.1`。提交并推送标签后，从同一个标签运行跨平台检查与 Windows 兼容工作流。
+预发布使用 `vX.Y.Z-rc.N` 标签，例如 `v2.8.0-rc.5`；补丁小版本使用 `vX.Y.Z` 标签，例如 `v2.8.2`。提交并推送标签后，从同一个标签运行跨平台检查与 Windows 兼容工作流。
 
 ```bash
-gh workflow run ci.yml --ref v2.8.1
-gh workflow run windows-compat.yml --ref v2.8.1
+gh workflow run ci.yml --ref v2.8.2
+gh workflow run windows-compat.yml --ref v2.8.2
 ```
 
 在标签的独立干净检出中运行 `bash scripts/build.sh`，使用 `python3 scripts/release.py verify build` 校验六个标准包。下载兼容工作流同一次运行的两个 ZIP、`SHA256SUMS` 和报告，核对 `BUILD_INFO.json` 的源码提交和干净状态，以及报告中的主程序哈希。汇总两份校验清单后上传全部附件，核对 GitHub 附件哈希，再公开带 `--prerelease --latest=false` 的发布页面。

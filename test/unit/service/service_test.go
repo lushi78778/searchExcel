@@ -614,3 +614,38 @@ func TestDuplicateRowsInSameSheetPreservedWithRowNumbers(t *testing.T) {
 		t.Fatalf("返回行号错误：%+v", results["张三"])
 	}
 }
+
+func TestSQLiteTuningPragmasAndRebuildIndexIntegrity(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "tuned.db")
+	ss, err := service.OpenSearcher(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+
+	var journalMode string
+	var cacheSize int
+	if err := ss.GetDB().QueryRow("PRAGMA journal_mode;").Scan(&journalMode); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(journalMode, "wal") {
+		t.Fatalf("预期 WAL 日志模式，实际为 %q", journalMode)
+	}
+	if err := ss.GetDB().QueryRow("PRAGMA cache_size;").Scan(&cacheSize); err != nil || cacheSize != -32768 {
+		t.Fatalf("页缓存配置未生效：size=%d err=%v", cacheSize, err)
+	}
+
+	root := t.TempDir()
+	syntheticXLSX(t, filepath.Join(root, "样本.xlsx"), "WAL-CHECK-01")
+	is := service.NewIndexerService(ss, sse.NewBroker())
+	if err := is.IndexDirectory(root, true); err != nil {
+		t.Fatal(err)
+	}
+	var idxCount int
+	if err := ss.GetDB().QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_cell_keys_row'").Scan(&idxCount); err != nil || idxCount != 1 {
+		t.Fatalf("重建后二级索引未恢复：count=%d err=%v", idxCount, err)
+	}
+	if _, hits, err := ss.SearchByID("WAL-CHECK-01"); err != nil || hits != 1 {
+		t.Fatalf("WAL 模式下检索异常：hits=%d err=%v", hits, err)
+	}
+}

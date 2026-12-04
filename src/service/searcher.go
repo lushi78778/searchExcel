@@ -35,7 +35,14 @@ func OpenSearcher(dbPath string) (*SearcherService, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec("PRAGMA busy_timeout=5000;"); err != nil {
+	const pragmas = `
+	PRAGMA busy_timeout=5000;
+	PRAGMA journal_mode=WAL;
+	PRAGMA synchronous=NORMAL;
+	PRAGMA cache_size=-32768;
+	PRAGMA temp_store=MEMORY;
+	`
+	if _, err = db.Exec(pragmas); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -206,5 +213,6 @@ func (s *SearcherService) GetDB() *sql.DB {
 }
 
 func (s *SearcherService) Close() error {
+	_, _ = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE);")
 	return s.db.Close()
 }

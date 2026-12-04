@@ -87,7 +87,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 	}
 	defer tx.Rollback()
 	if rebuild {
-		if _, err = tx.Exec(clearSQL); err != nil {
+		if _, err = tx.Exec(clearSQL + " DROP INDEX IF EXISTS idx_cell_keys_row;"); err != nil {
 			return err
 		}
 	}
@@ -228,8 +228,16 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 		if err = tx.Rollback(); err != nil {
 			return err
 		}
-	} else if err = tx.Commit(); err != nil {
-		return fmt.Errorf("保存搜索数据失败：%w", err)
+	} else {
+		if rebuild {
+			if _, err = tx.Exec("CREATE INDEX IF NOT EXISTS idx_cell_keys_row ON cell_keys(row_id);"); err != nil {
+				return fmt.Errorf("重建索引结构失败：%w", err)
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			return fmt.Errorf("保存搜索数据失败：%w", err)
+		}
+		_, _ = s.searcher.db.Exec("PRAGMA wal_checkpoint(PASSIVE);")
 	}
 	elapsed := time.Since(started).Seconds()
 	log.Printf("索引完成：workers_peak=%d workers_max=%d files=%d skipped=%d rows=%d elapsed=%.3fs", schedule.peakWorkers(), workers, successful, skipped, totalRows, elapsed)

@@ -127,6 +127,7 @@ type indexWriter struct {
 	sheets     map[string]int64
 	statements map[string]*sql.Stmt
 	aliases    map[string][]string
+	exact      map[string]bool
 }
 
 func newIndexWriter(tx *sql.Tx) *indexWriter {
@@ -157,13 +158,22 @@ func (w *indexWriter) beginFile(path string) error {
 			return err
 		}
 		w.aliases = map[string][]string{}
+		w.exact = map[string]bool{}
 		for _, stored := range paths {
+			w.exact[stored] = true
 			key := resolveIndexPath(stored)
 			w.aliases[key] = append(w.aliases[key], stored)
 		}
 	}
-	for _, alias := range append(w.aliases[path], storeIndexPath(path)) {
+	seen := map[string]bool{}
+	for _, alias := range w.aliases[path] {
+		seen[alias] = true
 		if err := deleteIndexedPath(w.tx, alias); err != nil {
+			return err
+		}
+	}
+	if stored := storeIndexPath(path); w.exact[stored] && !seen[stored] {
+		if err := deleteIndexedPath(w.tx, stored); err != nil {
 			return err
 		}
 	}
