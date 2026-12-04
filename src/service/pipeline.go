@@ -5,22 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
-	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
 )
-
-// 各阶段使用有界队列，避免数据库写入较慢时积压整本工作簿。
-func workerCount(env string, fallback, maximum int) int {
-	n := min(runtime.GOMAXPROCS(0), fallback)
-	if value, err := strconv.Atoi(os.Getenv(env)); err == nil && value > 0 {
-		n = value
-	}
-	return max(1, min(n, maximum))
-}
 
 // 旧 records 表只用于兼容；新索引将表头、数据行和搜索键分开存储。
 func initializeSchema(db *sql.DB) error {

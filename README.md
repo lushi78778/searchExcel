@@ -8,7 +8,7 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
-**全平台预发布 [v2.8.0-rc.4](https://github.com/lushi78778/searchExcel/releases/tag/v2.8.0-rc.4)** 提供 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。
+**全平台预发布 [v2.8.0-rc.5](https://github.com/lushi78778/searchExcel/releases/tag/v2.8.0-rc.5)** 提供 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。
 
 ## 第一次使用
 
@@ -94,7 +94,7 @@
 
 ## 开发与维护
 
-项目按 `src/`（业务源码）、`test/`（全部测试与合成样本）、`resources/`（页面资源）分开存放。源码目录不放测试文件，模块路径为 `github.com/lushi78778/searchExcel`。
+项目按 `src/`（业务源码）、`test/`（全部测试与合成样本）、`resources/`（页面资源）分开存放。公开接口测试位于 `test/`，子进程协议和调度边界的包内测试位于 `src/service/`。模块路径为 `github.com/lushi78778/searchExcel`。
 
 | 文档 | 内容 |
 | --- | --- |

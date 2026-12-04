@@ -130,8 +130,12 @@ func BenchmarkIndexPipeline(b *testing.B) {
 		}
 		_ = out.Close()
 	}
-	for _, workers := range []string{"1", "4"} {
-		b.Run("workers-"+workers, func(b *testing.B) {
+	for _, workers := range []string{"1", "4", "8", ""} {
+		label := workers
+		if label == "" {
+			label = "auto"
+		}
+		b.Run("workers-"+label, func(b *testing.B) {
 			b.Setenv("INDEX_WORKERS", workers)
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {

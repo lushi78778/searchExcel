@@ -70,7 +70,8 @@ func (s *FileService) convertDirectory(dir string, known []string) (conversionBa
 	started := time.Now()
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
-	workers := min(workerCount("CONVERT_WORKERS", 2, 4), len(paths))
+	workers := min(workerCount("CONVERT_WORKERS", 8), len(paths))
+	schedule := newResourceScheduler("CONVERT_WORKERS", 2, 8)
 	worker, stop := s.worker.reuse(workers)
 	defer stop()
 	jobs := make(chan string)
@@ -88,7 +89,11 @@ func (s *FileService) convertDirectory(dir string, known []string) (conversionBa
 				if ctx.Err() != nil {
 					return
 				}
+				if err := schedule.acquire(ctx); err != nil {
+					return
+				}
 				output, err := s.convertGoFile(ctx, worker, path)
+				schedule.release()
 				select {
 				case results <- result{path, output, err}:
 				case <-ctx.Done():
@@ -113,7 +118,7 @@ func (s *FileService) convertDirectory(dir string, known []string) (conversionBa
 	go func() { wg.Wait(); close(results) }()
 	completed := 0
 	var firstErr error
-	s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Message: fmt.Sprintf("内置转换（%d 协程），共 %d 个旧版 Excel…", workers, len(paths))})
+	s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Message: fmt.Sprintf("内置转换（最多 %d 个任务），共 %d 个旧版 Excel…", workers, len(paths))})
 	for result := range results {
 		if firstErr != nil {
 			continue
@@ -132,9 +137,9 @@ func (s *FileService) convertDirectory(dir string, known []string) (conversionBa
 			batch.outputs = append(batch.outputs, result.output)
 		}
 		completed++
-		s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Processed: completed, Message: fmt.Sprintf("内置转换（%d 协程）：已检查 %d / %d 个文件，跳过 %d 个，耗时 %.1f 秒", workers, completed, len(paths), batch.skipped, time.Since(started).Seconds())})
+		s.broker.Notify(sse.ProgressUpdate{Step: "converting", Total: len(paths), Processed: completed, Message: fmt.Sprintf("内置转换（最多 %d 个任务）：已检查 %d / %d 个文件，跳过 %d 个，耗时 %.1f 秒", workers, completed, len(paths), batch.skipped, time.Since(started).Seconds())})
 	}
-	log.Printf("转换阶段：workers=%d files=%d skipped=%d elapsed=%.3fs", workers, len(paths), batch.skipped, time.Since(started).Seconds())
+	log.Printf("转换阶段：workers_peak=%d workers_max=%d files=%d skipped=%d elapsed=%.3fs", schedule.peakWorkers(), workers, len(paths), batch.skipped, time.Since(started).Seconds())
 	if firstErr != nil {
 		return batch, firstErr
 	}

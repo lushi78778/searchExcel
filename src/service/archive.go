@@ -49,7 +49,7 @@ func ExtractExcel(path, dest string, broker *sse.Broker) error {
 
 func extractExcelPaths(path, dest string, budget *ArchiveBudget) ([]string, int, error) {
 	original := budget.worker
-	worker, stop := original.reuse(workerCount("EXTRACT_WORKERS", 4, 8))
+	worker, stop := original.reuse(workerCount("EXTRACT_WORKERS", 8))
 	defer func() {
 		stop()
 		budget.worker = original
@@ -87,7 +87,12 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 	defer r.Close()
 	budget.Archives++
 
-	workers := workerCount("EXTRACT_WORKERS", 4, 8)
+	workers := workerCount("EXTRACT_WORKERS", 8)
+	schedule := newResourceScheduler("EXTRACT_WORKERS", 4, 8)
+	ctx := budget.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	type extractionResult struct {
 		path  string
 		excel bool
@@ -176,7 +181,12 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 		}
 		pending++
 		go func(f *zip.File, target, ext string) {
+			if err := schedule.acquire(ctx); err != nil {
+				results <- extractionResult{path: target, err: err}
+				return
+			}
 			err := budget.extractEntry(f, target)
+			schedule.release()
 			var interrupted *workerInterrupted
 			skip := errors.As(err, &interrupted) || (ext != ".zip" && skipFileError(err))
 			if skip && budget.worker.executable == "" {

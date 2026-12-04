@@ -94,7 +94,8 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
-	workers := min(workerCount("INDEX_WORKERS", 4, 8), max(1, len(paths)))
+	workers := min(workerCount("INDEX_WORKERS", 16), max(1, len(paths)))
+	schedule := newResourceScheduler("INDEX_WORKERS", 4, 16)
 	worker, stop := s.worker.reuse(workers)
 	defer stop()
 	jobs := make(chan string)
@@ -116,7 +117,11 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 				if ctx.Err() != nil {
 					return
 				}
+				if err := schedule.acquire(ctx); err != nil {
+					return
+				}
 				readErr := readFile(ctx, worker, path, emit)
+				schedule.release()
 				skipped := readErr != nil && skipFileError(readErr)
 				if err := emit(indexBatch{path: path, done: true, skipped: skipped, err: readErr}); err != nil {
 					return
@@ -185,7 +190,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 				Filename:  filepath.Base(batch.path),
 				Processed: completed,
 				Total:     len(paths),
-				Message:   fmt.Sprintf("并行整理（%d 协程）：已检查 %d / %d 个文件，已整理 %d 行，跳过 %d 个，耗时 %.1f 秒", workers, completed, len(paths), totalRows, skipped, time.Since(started).Seconds()),
+				Message:   fmt.Sprintf("并行整理（最多 %d 个读取任务）：已检查 %d / %d 个文件，已整理 %d 行，跳过 %d 个，耗时 %.1f 秒", workers, completed, len(paths), totalRows, skipped, time.Since(started).Seconds()),
 			})
 			lastProgress = time.Now()
 		}
@@ -227,7 +232,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 		return fmt.Errorf("保存搜索数据失败：%w", err)
 	}
 	elapsed := time.Since(started).Seconds()
-	log.Printf("索引完成：workers=%d files=%d skipped=%d rows=%d elapsed=%.3fs", workers, successful, skipped, totalRows, elapsed)
+	log.Printf("索引完成：workers_peak=%d workers_max=%d files=%d skipped=%d rows=%d elapsed=%.3fs", schedule.peakWorkers(), workers, successful, skipped, totalRows, elapsed)
 	level := ""
 	message := fmt.Sprintf("处理完成：%d 个文件、%d 行数据，索引用时 %.1f 秒，现在可以搜索了", successful, totalRows, elapsed)
 	if skipped > 0 {

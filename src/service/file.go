@@ -147,7 +147,7 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 	log.Printf("接收导入：批次=%q 文件=%q 字节=%d", filepath.Base(dest), name, copied)
 	s.broker.Notify(sse.ProgressUpdate{
 		Step:    "extracting",
-		Message: fmt.Sprintf("正在递归解压（%d 协程），请稍候…", workerCount("EXTRACT_WORKERS", 4, 8)),
+		Message: fmt.Sprintf("正在递归解压（最多 %d 个任务），请稍候…", workerCount("EXTRACT_WORKERS", 8)),
 	})
 	paths, skipped, err := extractExcelPaths(saved, dest, &ArchiveBudget{broker: s.broker, ctx: s.ctx, worker: s.worker})
 	if err != nil {
