@@ -59,7 +59,7 @@ func extractExcelPaths(path, dest string, budget *ArchiveBudget) ([]string, int,
 	defer func() { budget.ctx = originalCtx }()
 
 	original := budget.worker
-	worker, stop := original.reuse(workerCount("EXTRACT_WORKERS", 8))
+	worker, stop := original.reuse(ctx, workerCount("EXTRACT_WORKERS", 8))
 	defer func() {
 		stop()
 		budget.worker = original

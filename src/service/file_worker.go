@@ -21,6 +21,8 @@ type fileWorker struct {
 	executable string
 	prefix     []string
 	idle       chan *workerProcess
+	slots      chan struct{}
+	poolCtx    context.Context
 }
 
 type workerFrame struct {
@@ -73,28 +75,35 @@ type workerProcess struct {
 	accepted bool
 }
 
-// reuse returns a pool scoped to one phase. Each process handles one request at a time.
-func (w fileWorker) reuse(count int) (fileWorker, func()) {
-	if w.executable == "" {
+// reuse 返回可跨阶段复用的子进程池；若已有容量足够的池则直接沿用，不重复启停进程。
+func (w fileWorker) reuse(poolCtx context.Context, count int) (fileWorker, func()) {
+	if w.executable == "" || w.idle != nil {
 		return w, func() {}
 	}
 	idle := make(chan *workerProcess, count)
-	for range count {
-		idle <- nil
-	}
 	w.idle = idle
+	w.slots = make(chan struct{}, count)
+	w.poolCtx = poolCtx
+	// 调用方等待读取任务结束后才关闭该池。
 	return w, func() {
-		for range count {
-			if p := <-idle; p != nil {
+		for {
+			select {
+			case p := <-idle:
 				p.stop(false)
+			default:
+				return
 			}
 		}
 	}
 }
 
 func (w fileWorker) start(ctx context.Context) (*workerProcess, error) {
+	procCtx := ctx
+	if w.poolCtx != nil {
+		procCtx = w.poolCtx
+	}
 	args := append(append([]string(nil), w.prefix...), FileWorkerFlag)
-	cmd := exec.CommandContext(ctx, w.executable, args...)
+	cmd := exec.CommandContext(procCtx, w.executable, args...)
 	cmd.Stderr = os.Stderr
 	cmd.Env = append(cmd.Environ(), "GOMAXPROCS=1")
 	input, err := cmd.StdinPipe()
@@ -113,11 +122,28 @@ func (w fileWorker) start(ctx context.Context) (*workerProcess, error) {
 	}
 	p := &workerProcess{cmd: cmd, input: input, output: json.NewDecoder(stdout)}
 	var frame workerFrame
-	if err := p.output.Decode(&frame); err != nil || !frame.Ready {
+	stopInterrupt := p.interruptOnCancel(ctx)
+	err = p.output.Decode(&frame)
+	stopInterrupt()
+	if err != nil || !frame.Ready || ctx.Err() != nil {
 		return nil, fmt.Errorf("文件处理子进程启动后未就绪：%w", errors.Join(err, p.stop(true), io.ErrUnexpectedEOF))
 	}
 	log.Printf("启动文件处理子进程：PID=%d", cmd.Process.Pid)
 	return p, nil
+}
+
+// 取消单次请求时只终止正在执行该请求的进程。同一池中的其他进程可继续使用。
+func (p *workerProcess) interruptOnCancel(ctx context.Context) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = p.cmd.Process.Kill()
+		close(done)
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
 }
 
 func (p *workerProcess) stop(abort bool) error {
@@ -147,23 +173,40 @@ func (w fileWorker) run(ctx context.Context, req workerRequest, input io.Reader,
 	var p *workerProcess
 	if w.idle != nil {
 		select {
-		case p = <-w.idle:
+		case w.slots <- struct{}{}:
 		case <-ctx.Done():
 			return workerFrame{}, ctx.Err()
 		}
-		defer func() { w.idle <- p }()
+		select {
+		case p = <-w.idle:
+		default:
+		}
+		defer func() {
+			if p != nil {
+				w.idle <- p
+			}
+			<-w.slots
+		}()
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return workerFrame{}, err
+		}
 		reused := p != nil
 		if p == nil {
 			var err error
 			p, err = w.start(ctx)
 			if err != nil {
+				if ctx.Err() != nil {
+					return workerFrame{}, ctx.Err()
+				}
 				return workerFrame{}, &workerSetupError{cause: fmt.Errorf("无法启动文件处理子进程：%w", err)}
 			}
 		}
+		stopInterrupt := p.interruptOnCancel(ctx)
 		result, err := p.exchange(req, input, emit)
-		if err == nil {
+		stopInterrupt()
+		if err == nil && ctx.Err() == nil {
 			p.jobs++
 			if w.idle == nil || p.jobs >= workerJobsPerProcess {
 				p.stop(false)
@@ -215,7 +258,7 @@ func (p *workerProcess) exchange(req workerRequest, input io.Reader, emit func(w
 	p.accepted = true
 	log.Printf("文件处理：阶段=%s PID=%d 来源=%q", req.Operation, p.cmd.Process.Pid, req.Source)
 	if input != nil {
-		n, err := io.Copy(p.input, zipPayload{input})
+		n, err := io.CopyBuffer(p.input, zipPayload{input}, make([]byte, 256<<10))
 		if err != nil {
 			return workerFrame{}, err
 		}
@@ -247,7 +290,7 @@ func RunFileWorker(input io.Reader, output io.Writer) error {
 
 func serveFileWorker(input io.Reader, output io.Writer, handle func(workerRequest, io.Reader, *json.Encoder) workerFrame) error {
 	// Each request is a JSON line followed by exactly Size bytes for ZIP entries.
-	reader := bufio.NewReader(input)
+	reader := bufio.NewReaderSize(input, 256<<10)
 	encoder := json.NewEncoder(output)
 	if err := encoder.Encode(workerFrame{Ready: true}); err != nil {
 		return err

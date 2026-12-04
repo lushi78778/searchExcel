@@ -37,10 +37,10 @@ func (s *IndexerService) SetContext(ctx context.Context) {
 
 // IndexDirectory 并发流式读取目录下的 .xlsx 文件并在单个数据库事务中写入索引。
 func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
-	return s.indexDirectory(dir, rebuild, nil, nil, 0)
+	return s.indexDirectory(dir, rebuild, nil, nil, 0, s.worker)
 }
 
-func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string, stale map[string]bool, priorSkipped int) error {
+func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string, stale map[string]bool, priorSkipped int, worker fileWorker) error {
 	dir = canonicalIndexPath(dir)
 	var paths []string
 	seen := map[string]bool{}
@@ -96,7 +96,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 	defer cancel()
 	workers := min(workerCount("INDEX_WORKERS", 16), max(1, len(paths)))
 	schedule := newResourceScheduler("INDEX_WORKERS", 4, 16)
-	worker, stop := s.worker.reuse(workers)
+	worker, stop := worker.reuse(ctx, workers)
 	defer stop()
 	jobs := make(chan string)
 	batches := make(chan indexBatch, workers*2)

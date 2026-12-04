@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xuri/excelize/v2"
 
@@ -24,6 +26,22 @@ func TestFileWorkerHelper(t *testing.T) {
 		return
 	}
 	err := serveFileWorker(os.Stdin, os.Stdout, func(req workerRequest, payload io.Reader, encoder *json.Encoder) workerFrame {
+		if trace := os.Getenv("SEARCH_EXCEL_TEST_WORKER_TRACE"); trace != "" {
+			file, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = fmt.Fprintf(file, "%s %d\n", req.Operation, os.Getpid())
+			if err := errors.Join(err, file.Close()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if filepath.Base(req.Source) == "block-index.xlsx" {
+			if err := encoder.Encode(workerFrame{Rows: []indexRow{{Number: 2}}}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Hour)
+		}
 		if !strings.HasPrefix(filepath.Base(req.Source), "stop-"+req.Operation) {
 			return handleWorkerRequest(req, payload, encoder)
 		}
@@ -57,6 +75,66 @@ func TestFileWorkerHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Exit(0)
+}
+
+func TestConversionAndIndexUseSameWorker(t *testing.T) {
+	t.Setenv("CONVERT_WORKERS", "1")
+	t.Setenv("INDEX_WORKERS", "2")
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("SEARCH_EXCEL_TEST_WORKER_TRACE", trace)
+	root := t.TempDir()
+	path := filepath.Join(root, "sample.xls")
+	if err := os.WriteFile(path, []byte("<table><tr><td>编号</td></tr><tr><td>SHARED-POOL</td></tr></table>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ss, err := OpenSearcher(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	broker := sse.NewBroker()
+	fs := NewFileService(NewIndexerService(ss, broker), broker)
+	fs.worker = testFileWorker(t)
+	fs.ProcessDirectory(root, true)
+	if _, count, err := ss.SearchByID("SHARED-POOL"); err != nil || count != 1 {
+		t.Fatalf("hits=%d err=%v state=%+v", count, err, broker.Snapshot())
+	}
+	data, err := os.ReadFile(trace)
+	fields := strings.Fields(string(data))
+	if err != nil || len(fields) != 4 || fields[0] != "convert" || fields[2] != "index" || fields[1] != fields[3] {
+		t.Fatalf("conversion and indexing must use the same PID: trace=%q err=%v", data, err)
+	}
+}
+
+func TestCancelRequestInSharedPool(t *testing.T) {
+	worker, stop := testFileWorker(t).reuse(context.Background(), 2)
+	defer stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := worker.run(ctx, workerRequest{Operation: "index", Source: "block-index.xlsx"}, nil, func(workerFrame) error {
+		cancel()
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) || len(worker.idle) != 0 {
+		t.Fatalf("canceled worker was retained or returned unexpected error: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "ok.xlsx")
+	if err := os.WriteFile(path, workerWorkbook(t, "OK"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = worker.run(context.Background(), workerRequest{Operation: "index", Source: path}, nil, func(workerFrame) error { return nil })
+	if err != nil {
+		t.Fatalf("replacement worker failed: %v", err)
+	}
+}
+
+func testFileWorker(t *testing.T) fileWorker {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fileWorker{executable: executable, prefix: []string{"-test.run=^TestFileWorkerHelper$", "--"}}
 }
 
 func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
@@ -165,7 +243,7 @@ func TestWorkerReusesProcessAndRestartsAfterIdleExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := fileWorker{executable: executable, prefix: []string{"-test.run=^TestFileWorkerHelper$", "--"}}
-	worker, stop := base.reuse(1)
+	worker, stop := base.reuse(context.Background(), 2)
 	defer stop()
 	dir := t.TempDir()
 	ctx := context.Background()

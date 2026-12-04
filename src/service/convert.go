@@ -19,7 +19,7 @@ import (
 
 // ConvertDirectory 转换新增或内容变化的 .xls，单个文件不可用或无法解析时跳过并继续。
 func (s *FileService) ConvertDirectory(dir string) error {
-	_, err := s.convertDirectory(dir, nil)
+	_, err := s.convertDirectory(dir, nil, s.worker)
 	return err
 }
 
@@ -29,7 +29,7 @@ type conversionBatch struct {
 	skipped int
 }
 
-func (s *FileService) convertDirectory(dir string, known []string) (conversionBatch, error) {
+func (s *FileService) convertDirectory(dir string, known []string, worker fileWorker) (conversionBatch, error) {
 	batch := conversionBatch{stale: map[string]bool{}}
 	var paths []string
 	seen := map[string]bool{}
@@ -72,7 +72,7 @@ func (s *FileService) convertDirectory(dir string, known []string) (conversionBa
 	defer cancel()
 	workers := min(workerCount("CONVERT_WORKERS", 8), len(paths))
 	schedule := newResourceScheduler("CONVERT_WORKERS", 2, 8)
-	worker, stop := s.worker.reuse(workers)
+	worker, stop := worker.reuse(ctx, workers)
 	defer stop()
 	jobs := make(chan string)
 	type result struct {

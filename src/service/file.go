@@ -185,9 +185,11 @@ func (s *FileService) ProcessDirectory(dir string, rebuild bool, known ...string
 }
 
 func (s *FileService) processDirectory(dir string, rebuild bool, known []string, skipped int) {
-	conversion, err := s.convertDirectory(dir, known)
+	worker, stop := s.worker.reuse(s.ctx, max(workerCount("CONVERT_WORKERS", 8), workerCount("INDEX_WORKERS", 16)))
+	defer stop()
+	conversion, err := s.convertDirectory(dir, known, worker)
 	if err == nil && s.indexer != nil {
-		err = s.indexer.indexDirectory(dir, rebuild, append(known, conversion.outputs...), conversion.stale, skipped+conversion.skipped)
+		err = s.indexer.indexDirectory(dir, rebuild, append(known, conversion.outputs...), conversion.stale, skipped+conversion.skipped, worker)
 	}
 	if err != nil {
 		if !rebuild && !errors.Is(err, context.Canceled) {
