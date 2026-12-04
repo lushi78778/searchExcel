@@ -201,8 +201,12 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 			if budget.blocked[target] {
 				continue
 			}
-			nested := target + ".解压"
-			if err = os.Mkdir(nested, 0755); err != nil {
+			stem := []rune(strings.TrimSuffix(filepath.Base(target), filepath.Ext(target)))
+			stem = stem[:min(len(stem), 8)]
+			// 使用短目录名和唯一后缀，避免多个截断后同名的内嵌 ZIP 合并。
+			prefix := strings.ReplaceAll(string(stem), "*", "_")
+			nested, err := os.MkdirTemp(filepath.Dir(target), prefix+"-*.z")
+			if err != nil {
 				return fmt.Errorf("内嵌 ZIP 目录冲突：%w", err)
 			}
 			if err = ExtractArchive(target, nested, budget, depth+1); err != nil {

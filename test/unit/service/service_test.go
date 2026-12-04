@@ -85,17 +85,33 @@ func xlsFixture(t *testing.T, name string) []byte {
 func TestRecursiveZIP(t *testing.T) {
 	root := t.TempDir()
 	inner := archive(t, map[string][]byte{"深层/名单.XLSX": []byte("fixture"), "说明.txt": []byte("ignored")})
-	outer := archive(t, map[string][]byte{"资料/子包.ZIP": inner, "资料/旧表.xls": []byte("fixture"), "__MACOSX/._表.xlsx": []byte("ignored")})
+	const longName = "财务部每周维护台账与业务核对原始资料"
+	outer := archive(t, map[string][]byte{
+		"资料/" + longName + "一.ZIP": inner, "资料/" + longName + "二.zip": inner,
+		"资料/旧表.xls": []byte("fixture"), "__MACOSX/._表.xlsx": []byte("ignored"),
+	})
 	if err := service.ExtractExcel(writeArchive(t, root, outer), root, sse.NewBroker()); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"资料/子包.ZIP.解压/深层/名单.XLSX", "资料/旧表.xls"} {
-		if _, err := os.Stat(filepath.Join(root, name)); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "资料", "旧表.xls")); err != nil {
+		t.Fatal(err)
+	}
+	directories, err := filepath.Glob(filepath.Join(root, "资料", "*.z"))
+	if err != nil || len(directories) != 2 {
+		t.Fatalf("nested ZIP directories must stay distinct: %v, %v", directories, err)
+	}
+	for _, dir := range directories {
+		if len([]rune(filepath.Base(dir))) > 21 {
+			t.Fatalf("nested directory name is too long: %s", dir)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "深层", "名单.XLSX")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(root, "资料/子包.ZIP")); !os.IsNotExist(err) {
-		t.Fatal("nested ZIP should be removed after extraction")
+	for _, suffix := range []string{"一.ZIP", "二.zip"} {
+		if _, err := os.Stat(filepath.Join(root, "资料", longName+suffix)); !os.IsNotExist(err) {
+			t.Fatalf("nested ZIP must be removed after extraction: %v", err)
+		}
 	}
 }
 
