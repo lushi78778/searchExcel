@@ -23,6 +23,9 @@ import (
 // Run 装配业务服务、挂载路由、启动 HTTP 服务并处理优雅停机。
 func Run(ctx context.Context, configPath string) {
 	disableConsoleQuickEdit()
+	if limit := service.ApplyAdaptiveMemoryLimit(false); limit > 0 {
+		log.Printf("低配内存保护：主进程软内存上限=%dMiB", limit>>20)
+	}
 	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 

@@ -4,9 +4,42 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"runtime/debug"
 	"testing"
 	"time"
 )
+
+func TestAdaptiveMemoryLimit(t *testing.T) {
+	for _, tt := range []struct {
+		total              uint64
+		mainMiB, workerMiB int64
+	}{
+		{0, 0, 0},
+		{4 << 30, 384, 256},
+		{(4 << 30) + 1, 768, 384},
+		{8 << 30, 768, 384},
+		{(8 << 30) + 1, 0, 512},
+	} {
+		if got := adaptiveMemoryLimit(tt.total, false); got != tt.mainMiB<<20 {
+			t.Errorf("total=%d: main memory limit = %d, want %d MiB", tt.total, got, tt.mainMiB)
+		}
+		if got := adaptiveMemoryLimit(tt.total, true); got != tt.workerMiB<<20 {
+			t.Errorf("total=%d: worker memory limit = %d, want %d MiB", tt.total, got, tt.workerMiB)
+		}
+	}
+}
+
+func TestAdaptiveMemoryLimitHonorsExplicitSetting(t *testing.T) {
+	t.Setenv("GOMEMLIMIT", "320MiB")
+	const configured = 320 << 20
+	previous := debug.SetMemoryLimit(configured)
+	t.Cleanup(func() { debug.SetMemoryLimit(previous) })
+	for _, worker := range []bool{false, true} {
+		if got := ApplyAdaptiveMemoryLimit(worker); got != 0 || debug.SetMemoryLimit(-1) != configured {
+			t.Fatalf("worker=%t: explicit limit changed, adaptive result=%d", worker, got)
+		}
+	}
+}
 
 func TestResourceSchedulingPolicy(t *testing.T) {
 	for _, test := range []struct {

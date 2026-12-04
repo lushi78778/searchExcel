@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -221,4 +222,46 @@ func readUintFile(path string) (uint64, bool) {
 		return 0, false
 	}
 	return val, true
+}
+
+// adaptiveMemoryLimit 为主进程和文件处理子进程计算各自的 Go 运行时软内存上限。
+func adaptiveMemoryLimit(total uint64, isWorker bool) int64 {
+	if total == 0 {
+		return 0
+	}
+	if isWorker {
+		switch {
+		case total <= 4<<30:
+			return 256 << 20
+		case total <= 8<<30:
+			return 384 << 20
+		default:
+			return 512 << 20
+		}
+	}
+	switch {
+	case total <= 4<<30:
+		return 384 << 20
+	case total <= 8<<30:
+		return 768 << 20
+	default:
+		return 0
+	}
+}
+
+// ApplyAdaptiveMemoryLimit 在用户未显式指定 GOMEMLIMIT 时，按物理内存总量或容器上限设置 Go 运行时软内存上限。
+func ApplyAdaptiveMemoryLimit(isWorker bool) int64 {
+	if os.Getenv("GOMEMLIMIT") != "" {
+		return 0
+	}
+	var sample resourceSample
+	if m, err := mem.VirtualMemory(); err == nil {
+		sample.total, sample.available = m.Total, m.Available
+		applyCgroupMemory(&sample)
+	}
+	limit := adaptiveMemoryLimit(sample.total, isWorker)
+	if limit > 0 {
+		debug.SetMemoryLimit(limit)
+	}
+	return limit
 }

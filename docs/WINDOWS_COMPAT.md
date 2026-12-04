@@ -1,6 +1,6 @@
 # Windows 7 / Windows 10 兼容验证
 
-目标是让 Windows 7 SP1 64 位和 Windows 10 64 位共用一个纯 Go 程序包，解压即用。**v2.8.3 提供单独的 Windows x64 兼容包，使用带 Win7 补丁的 Go 1.26.11，并复用文件处理子进程。** 当前包仍待目标机器复验。标准 Windows 包使用官方工具链，要求 Windows 10 或以上。
+目标是让 Windows 7 SP1 64 位和 Windows 10 64 位共用一个纯 Go 程序包，解压即用。**单独的 Windows x64 兼容包使用带 Win7 补丁的 Go 1.26.11。** 当前迭代仍待目标机器复验。标准 Windows 包使用官方工具链，要求 Windows 10 或以上。
 
 ## 已完成的验证
 
