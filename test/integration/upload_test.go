@@ -66,7 +66,7 @@ func TestUploadCreatesOneBatchAndRejectsConcurrentSubmission(t *testing.T) {
 		if err = form.Close(); err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(http.MethodPost, "/api/upload/zip", &body)
+		req := newLocalRequest(http.MethodPost, "/api/upload/zip", &body)
 		req.Header.Set("Content-Type", form.FormDataContentType())
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)

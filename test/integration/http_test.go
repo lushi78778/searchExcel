@@ -36,7 +36,7 @@ func TestWebRouterAndEmbeddedAssets(t *testing.T) {
 	handler.RegisterRoutes(engine, fs, ss, broker)
 
 	for _, path := range []string{"/", "/static/js/compat.js", "/static/js/main.js", "/static/css/style.css", "/api/system/status"} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := newLocalRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		engine.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
@@ -101,7 +101,7 @@ func TestConfiguredUploadDirectoryDownload(t *testing.T) {
 			engine := gin.New()
 			handler.RegisterRoutes(engine, service.NewFileService(indexer, broker), ss, broker)
 			rec := httptest.NewRecorder()
-			engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/download?"+url.Values{"path": {path}}.Encode(), nil))
+			engine.ServeHTTP(rec, newLocalRequest(http.MethodGet, "/api/download?"+url.Values{"path": {path}}.Encode(), nil))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("上传目录链接时下载失败：%d %s", rec.Code, rec.Body.String())
 			}
@@ -170,6 +170,13 @@ func TestLocalRequestGuardBlocksCrossSiteAndDNSRebinding(t *testing.T) {
 			}
 		})
 	}
+	t.Run("默认测试请求同样经过本机 Host 校验", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/system/status", nil))
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("未拒绝默认测试 Host：%d", rec.Code)
+		}
+	})
 }
 
 func TestSearchKeywordLimitIgnoresBlankAndTrailingLines(t *testing.T) {
@@ -184,7 +191,7 @@ func TestSearchKeywordLimitIgnoresBlankAndTrailingLines(t *testing.T) {
 		lines = append(lines, "KEY-"+strconv.Itoa(i))
 	}
 	body100 := `{"query":"` + strings.Join(lines, `\n`) + `\n\n"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(body100))
+	req := newLocalRequest(http.MethodPost, "/api/search", strings.NewReader(body100))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
@@ -194,7 +201,7 @@ func TestSearchKeywordLimitIgnoresBlankAndTrailingLines(t *testing.T) {
 
 	lines = append(lines, "KEY-101")
 	body101 := `{"query":"` + strings.Join(lines, `\n`) + `"}`
-	req = httptest.NewRequest(http.MethodPost, "/api/search", strings.NewReader(body101))
+	req = newLocalRequest(http.MethodPost, "/api/search", strings.NewReader(body101))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)
@@ -248,7 +255,7 @@ func TestSearchExportXLSXExpandsColumnsAndPreservesRowNumbers(t *testing.T) {
 	engine := gin.New()
 	handler.RegisterRoutes(engine, service.NewFileService(indexer, broker), ss, broker)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/search/export", strings.NewReader(`{"query":"张三"}`))
+	req := newLocalRequest(http.MethodPost, "/api/search/export", strings.NewReader(`{"query":"张三"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	engine.ServeHTTP(rec, req)

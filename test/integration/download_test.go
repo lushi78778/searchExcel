@@ -29,7 +29,7 @@ func TestPathAliasesDoNotBypassDownloadBoundary(t *testing.T) {
 	engine := gin.New()
 	handler.RegisterRoutes(engine, service.NewFileService(service.NewIndexerService(ss, broker), broker), ss, broker)
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/download?path="+outside, nil))
+	engine.ServeHTTP(rec, newLocalRequest(http.MethodGet, "/api/download?path="+outside, nil))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("越界下载未拒绝：%d", rec.Code)
 	}

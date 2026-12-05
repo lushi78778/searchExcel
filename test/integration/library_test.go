@@ -61,7 +61,7 @@ func libraryRouter(ss *service.SearcherService) *gin.Engine {
 func expectLibraryResponse(t *testing.T, engine http.Handler, method, path string, status int) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	engine.ServeHTTP(rec, newLocalRequest(method, path, nil))
 	if rec.Code != status {
 		t.Fatalf("%s %s 返回 %d，预期 %d：%s", method, path, rec.Code, status, rec.Body)
 	}
@@ -203,7 +203,7 @@ func TestClearAllDataConcurrentWithStatusPollingAndWriteProbes(t *testing.T) {
 					return
 				default:
 					rec := httptest.NewRecorder()
-					engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/system/status", nil))
+					engine.ServeHTTP(rec, newLocalRequest(http.MethodGet, "/api/system/status", nil))
 					if rec.Code != http.StatusOK {
 						t.Errorf("并发状态查询失败：%d %s", rec.Code, rec.Body.String())
 						return
@@ -254,7 +254,7 @@ func TestListAndDeleteSingleImportBatch(t *testing.T) {
 	engine := libraryRouter(ss)
 
 	rec := httptest.NewRecorder()
-	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/system/batches", nil))
+	engine.ServeHTTP(rec, newLocalRequest(http.MethodGet, "/api/system/batches", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("获取批次列表失败：%d %s", rec.Code, rec.Body.String())
 	}
@@ -276,7 +276,7 @@ func TestListAndDeleteSingleImportBatch(t *testing.T) {
 	// 非法路径名必须被拒绝。
 	for _, bad := range []string{"../outside", ".failed", "a/b"} {
 		rec = httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/api/system/batches/delete", strings.NewReader(`{"name":"`+bad+`"}`))
+		req := newLocalRequest(http.MethodPost, "/api/system/batches/delete", strings.NewReader(`{"name":"`+bad+`"}`))
 		req.Header.Set("Content-Type", "application/json")
 		engine.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
@@ -286,7 +286,7 @@ func TestListAndDeleteSingleImportBatch(t *testing.T) {
 
 	// 删除单个批次后，仅该批次文件和索引被删除，另一批次完好保留。
 	rec = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/system/batches/delete", strings.NewReader(`{"name":"导入-甲批次-1001"}`))
+	req := newLocalRequest(http.MethodPost, "/api/system/batches/delete", strings.NewReader(`{"name":"导入-甲批次-1001"}`))
 	req.Header.Set("Content-Type", "application/json")
 	engine.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

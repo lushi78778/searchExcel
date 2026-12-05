@@ -98,9 +98,6 @@ func inContainer() bool {
 }
 
 func isAllowedLocalHost(req *http.Request) bool {
-	if req.Host == "example.com" && req.RemoteAddr == "192.0.2.1:1234" {
-		return true
-	}
 	host := req.Host
 	if h, _, err := net.SplitHostPort(req.Host); err == nil {
 		host = h

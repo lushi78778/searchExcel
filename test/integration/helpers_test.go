@@ -3,11 +3,21 @@ package integration
 import (
 	"archive/zip"
 	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
 	"github.com/lushi78778/searchExcel/src/service"
 )
+
+func newLocalRequest(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	req.Host = "127.0.0.1:8080"
+	req.RemoteAddr = "127.0.0.1:54321"
+	return req
+}
 
 func archive(t *testing.T, files map[string][]byte) []byte {
 	t.Helper()
