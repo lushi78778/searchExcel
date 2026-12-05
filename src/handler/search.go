@@ -27,7 +27,10 @@ func (h *SearchHandler) Search(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": service.ErrTooManyQueries.Error()})
 		return
 	}
-	serviceResults, totalHits, err := h.searcher.SearchByIDContext(c.Request.Context(), req.Query)
+	serviceResults, totalHits, err := h.searcher.SearchWithOptions(c.Request.Context(), req.Query, service.SearchOptions{
+		IgnoreCase: req.IgnoreCase,
+		Contains:   req.Contains,
+	})
 	if err != nil {
 		if errors.Is(err, service.ErrTooManyQueries) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

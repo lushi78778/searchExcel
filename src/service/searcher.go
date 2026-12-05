@@ -16,6 +16,11 @@ import (
 
 var ErrTooManyQueries = errors.New("一次最多搜索 100 个不同关键词，请分批查询")
 
+type SearchOptions struct {
+	IgnoreCase bool
+	Contains   bool
+}
+
 type SearchResult struct {
 	FilePath  string
 	SheetName string
@@ -63,10 +68,14 @@ func NewSearcherService() *SearcherService {
 }
 
 func (s *SearcherService) SearchByID(queryText string) (map[string][]SearchResult, uint64, error) {
-	return s.SearchByIDContext(context.Background(), queryText)
+	return s.SearchWithOptions(context.Background(), queryText, SearchOptions{})
 }
 
 func (s *SearcherService) SearchByIDContext(ctx context.Context, queryText string) (map[string][]SearchResult, uint64, error) {
+	return s.SearchWithOptions(ctx, queryText, SearchOptions{})
+}
+
+func (s *SearcherService) SearchWithOptions(ctx context.Context, queryText string, opts SearchOptions) (map[string][]SearchResult, uint64, error) {
 	rawQueries := strings.Split(queryText, "\n")
 	var queries []string
 	seen := make(map[string]bool)
@@ -85,11 +94,21 @@ func (s *SearcherService) SearchByIDContext(ctx context.Context, queryText strin
 		return make(map[string][]SearchResult), 0, nil
 	}
 
+	cellCond, legacyCond := "k.value=?", "identity_code=?"
+	switch {
+	case opts.Contains && opts.IgnoreCase:
+		cellCond, legacyCond = "INSTR(LOWER(k.value),LOWER(?))>0", "INSTR(LOWER(identity_code),LOWER(?))>0"
+	case opts.Contains:
+		cellCond, legacyCond = "INSTR(k.value,?)>0", "INSTR(identity_code,?)>0"
+	case opts.IgnoreCase:
+		cellCond, legacyCond = "LOWER(k.value)=LOWER(?)", "LOWER(identity_code)=LOWER(?)"
+	}
+
 	querySQL := `SELECT file_path,sheet_name,row_number,header_row_json,data_row_json FROM (
  SELECT s.file_path,s.sheet_name,r.row_number,s.header_json AS header_row_json,r.data_json AS data_row_json FROM cell_keys k
- JOIN excel_rows r ON r.id=k.row_id JOIN excel_sheets s ON s.id=r.sheet_id WHERE k.value=?
+ JOIN excel_rows r ON r.id=k.row_id JOIN excel_sheets s ON s.id=r.sheet_id WHERE ` + cellCond + `
  UNION ALL
- SELECT DISTINCT file_path,sheet_name,0 AS row_number,header_row_json,data_row_json FROM records WHERE identity_code=?
+ SELECT DISTINCT file_path,sheet_name,0 AS row_number,header_row_json,data_row_json FROM records WHERE ` + legacyCond + `
  ) ORDER BY file_path,sheet_name,CASE WHEN row_number=0 THEN 1 ELSE 0 END,row_number LIMIT 200`
 	stmt, err := s.db.PrepareContext(ctx, querySQL)
 	if err != nil {

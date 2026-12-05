@@ -119,6 +119,9 @@ func (f *xlsNumberFormatter) close() {
 func (f *xlsNumberFormatter) display(cell Cell) (string, error) {
 	const sheet, axis = "Sheet1", "A1"
 	if cell.Format == 0 && math.Abs(cell.Number) < 1e15 && math.Trunc(cell.Number) == cell.Number {
+		if cell.Number == 0 {
+			return "0", nil
+		}
 		return strconv.FormatFloat(cell.Number, 'f', -1, 64), nil
 	}
 	if f.book.Date1904 && cell.Number >= 0 && cell.Number < 62 {

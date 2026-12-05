@@ -228,3 +228,58 @@ test("刷新页面后从状态接口补齐跳过文件记录且不重复追加",
   await tick();
   assert.equal(logBox.children.length, 3);
 });
+
+test("包含匹配与忽略大小写开关随搜索提交并安全高亮片段", async () => {
+  const item = {
+    file_path: "/tmp/fixture.xlsx",
+    sheet_name: "Sheet1",
+    row_number: 2,
+    header: ["姓名", "编号"],
+    data_row: ["张三（离职）", "ORD-AbC-01"],
+  };
+  let capturedBody;
+  const elements = new Map();
+  function element() {
+    return {
+      listeners: {}, children: [], classList: { toggle() {}, add() {}, remove() {} },
+      addEventListener(name, callback) { (this.listeners[name] ??= []).push(callback); },
+      removeAttribute() {}, setAttribute() {}, click() {}, append(...children) { this.children.push(...children); },
+      replaceChildren() { this.children = []; },
+      fire(name, event) { return Promise.all((this.listeners[name] ?? []).map(fn => fn(event))); },
+    };
+  }
+  let init;
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../../resources/static/js/main.js"), "utf8"), {
+    document: {
+      hidden: false,
+      addEventListener(name, callback) { if (name === "DOMContentLoaded") init = callback; },
+      getElementById: get,
+      createElement: element,
+    },
+    fetch: async (url, options) => {
+      if (url === "/api/search") {
+        capturedBody = JSON.parse(options.body);
+        return { ok: true, json: async () => ({ total_hits: 1, results: { "ord-abc": [item] } }) };
+      }
+      return { ok: true, json: async () => ({ writable: true, xls_available: true, indexed_files: 1, job: { running: false } }) };
+    },
+    window: {}, AbortController, FormData: class { append() {} },
+    EventSource: class {}, Blob: class {}, URL: { createObjectURL() { return ""; }, revokeObjectURL() {} },
+    setInterval() {}, setTimeout() { return 1; }, clearTimeout() {},
+  });
+  init();
+  await tick();
+  get("searchInput").value = "ord-abc";
+  get("searchContains").checked = true;
+  get("searchIgnoreCase").checked = true;
+  await get("searchButton").fire("click");
+  assert.deepEqual(capturedBody, { query: "ord-abc", contains: true, ignore_case: true });
+  const cards = get("resultsContainer").children.filter(child => child.className === "result-item");
+  assert.equal(cards.length, 1);
+  const rowCells = cards[0].children[1].children[0].children[1].children[0].children;
+  assert.equal(rowCells[1].children.some(child => child && child.textContent === "ORD-AbC"), true);
+});

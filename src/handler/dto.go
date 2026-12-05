@@ -6,9 +6,11 @@ type UploadResponse struct {
 	FileName string `json:"file_name"`
 }
 
-// SearchRequest 接收按行分隔的精确搜索关键词。
+// SearchRequest 接收按行分隔的搜索关键词及匹配选项。
 type SearchRequest struct {
-	Query string `json:"query" binding:"required"`
+	Query      string `json:"query" binding:"required"`
+	IgnoreCase bool   `json:"ignore_case"`
+	Contains   bool   `json:"contains"`
 }
 
 // SearchResultItem 包含命中行、表头、工作表和文件路径。

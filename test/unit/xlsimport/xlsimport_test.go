@@ -726,3 +726,29 @@ func TestVelvetSweatshopDefaultDecryption(t *testing.T) {
 		t.Fatalf("解密后内容不匹配：%+v", book.Sheets)
 	}
 }
+
+func TestWalkRowsNormalizesNegativeZero(t *testing.T) {
+	book := &xlsimport.Workbook{
+		Formats: map[uint16]string{},
+		Sheets: []xlsimport.Sheet{{
+			Name: "Sheet1",
+			Cells: []xlsimport.Cell{
+				{Row: 0, Column: 0, Kind: xlsimport.Text, Text: "数值"},
+				{Row: 1, Column: 0, Kind: xlsimport.Number, Number: math.Copysign(0, -1)},
+			},
+		}},
+	}
+	var got []string
+	err := book.WalkRows(context.Background(), func(_ string, rowNo int, row []string) error {
+		if rowNo == 2 {
+			got = append([]string(nil), row...)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0] != "0" {
+		t.Fatalf("负零格式化异常：%q", got)
+	}
+}

@@ -12,6 +12,7 @@ document.addEventListener("DOMContentLoaded", () => {
     resultGroups = [],
     resultPage = 1,
     resultPageCount = 1,
+    lastSearchOptions = { contains: false, ignoreCase: false },
     queryToken = 0;
   let serverWritable = true,
     lastStats = "尚未导入资料",
@@ -249,13 +250,38 @@ document.addEventListener("DOMContentLoaded", () => {
   // 只创建文本节点和高亮节点，表格内容不能被当作 HTML 执行。
   function markCell(td, value, query) {
     const text = String(value === undefined || value === null ? "" : value);
-    if (text.trim() === query) {
+    if (!query) {
+      td.textContent = text;
+      return;
+    }
+    const { contains, ignoreCase } = lastSearchOptions;
+    const trimmed = text.trim();
+    const matchedExact = ignoreCase
+      ? trimmed.toLowerCase() === query.toLowerCase()
+      : trimmed === query;
+    if (matchedExact) {
       const mark = document.createElement("mark");
       mark.textContent = text;
       td.append(mark);
-    } else {
-      td.textContent = text;
+      return;
     }
+    if (contains) {
+      const haystack = ignoreCase ? text.toLowerCase() : text;
+      const needle = ignoreCase ? query.toLowerCase() : query;
+      const idx = haystack.indexOf(needle);
+      if (idx !== -1) {
+        if (idx > 0) td.append(document.createTextNode ? document.createTextNode(text.slice(0, idx)) : text.slice(0, idx));
+        const mark = document.createElement("mark");
+        mark.textContent = text.slice(idx, idx + query.length);
+        td.append(mark);
+        if (idx + query.length < text.length) {
+          const tail = text.slice(idx + query.length);
+          td.append(document.createTextNode ? document.createTextNode(tail) : tail);
+        }
+        return;
+      }
+    }
+    td.textContent = text;
   }
   function renderResultPage() {
     const box = $("resultsContainer");
@@ -287,8 +313,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!items.length) {
         const tip = document.createElement("p");
         tip.className = "no-result";
-        tip.textContent =
-          "没有匹配的整格内容。请检查关键词是否完整，以及文件是否已处理完成。";
+        tip.textContent = lastSearchOptions.contains
+          ? "没有匹配的内容。请检查关键词是否正确，以及文件是否已处理完成。"
+          : "没有匹配的整格内容。请检查关键词是否完整，或勾选“包含匹配”再试。";
         target.append(tip);
       }
       for (const item of items.slice(from, to)) {
@@ -382,6 +409,8 @@ document.addEventListener("DOMContentLoaded", () => {
       );
       return;
     }
+    const contains = !!$("searchContains").checked;
+    const ignoreCase = !!$("searchIgnoreCase").checked;
     const token = ++queryToken;
     searching = true;
     lock();
@@ -390,9 +419,14 @@ document.addEventListener("DOMContentLoaded", () => {
       const result = await request("/api/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: queries.join("\n") }),
+        body: JSON.stringify({
+          query: queries.join("\n"),
+          contains,
+          ignore_case: ignoreCase,
+        }),
       });
       if (token !== queryToken) return;
+      lastSearchOptions = { contains, ignoreCase };
       resultGroups = queries.map((query) => ({
         query,
         items: Array.isArray(result.results[query]) ? result.results[query] : [],

@@ -694,3 +694,41 @@ func TestSQLiteTuningPragmasAndRebuildIndexIntegrity(t *testing.T) {
 		t.Fatalf("WAL 模式下检索异常：hits=%d err=%v", hits, err)
 	}
 }
+
+func TestSearchWithOptionsContainsAndIgnoreCase(t *testing.T) {
+	ss := testSearcher(t)
+	f := excelize.NewFile()
+	defer f.Close()
+	_ = f.SetSheetRow("Sheet1", "A1", &[]string{"姓名", "编号", "备注"})
+	_ = f.SetSheetRow("Sheet1", "A2", &[]string{"张三（离职）", "ORD-2025-AbC", "折扣 100%_测试"})
+	_ = f.SetSheetRow("Sheet1", "A3", &[]string{"张三", "ord-2025-xyz", "正常"})
+	tx, err := ss.GetDB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ss.IndexExcelFile(tx, "options.xlsx", f); err != nil {
+		_ = tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	if _, hits, err := ss.SearchWithOptions(ctx, "张三", service.SearchOptions{}); err != nil || hits != 1 {
+		t.Fatalf("默认精确匹配异常：hits=%d err=%v", hits, err)
+	}
+	if _, hits, err := ss.SearchWithOptions(ctx, "张三", service.SearchOptions{Contains: true}); err != nil || hits != 2 {
+		t.Fatalf("包含匹配异常：hits=%d err=%v", hits, err)
+	}
+	if _, hits, err := ss.SearchWithOptions(ctx, "ord-2025-abc", service.SearchOptions{IgnoreCase: true}); err != nil || hits != 1 {
+		t.Fatalf("忽略大小写精确匹配异常：hits=%d err=%v", hits, err)
+	}
+	if _, hits, err := ss.SearchWithOptions(ctx, "ORD-2025", service.SearchOptions{Contains: true, IgnoreCase: true}); err != nil || hits != 2 {
+		t.Fatalf("忽略大小写+包含匹配异常：hits=%d err=%v", hits, err)
+	}
+	// 包含匹配按字面量查找，% 和 _ 不作为通配符。
+	if _, hits, err := ss.SearchWithOptions(ctx, "100%_", service.SearchOptions{Contains: true}); err != nil || hits != 1 {
+		t.Fatalf("包含匹配特殊字符异常：hits=%d err=%v", hits, err)
+	}
+}

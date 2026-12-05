@@ -90,9 +90,19 @@
             rows="5"
             placeholder="输入完整的姓名、编号或订单号&#10;批量查询时，每行输入一个关键词"
           ></textarea>
+          <div class="search-options">
+            <label class="option-check">
+              <input type="checkbox" id="searchContains" />
+              <span>包含匹配（模糊查找）</span>
+            </label>
+            <label class="option-check">
+              <input type="checkbox" id="searchIgnoreCase" />
+              <span>忽略英文大小写</span>
+            </label>
+          </div>
           <div class="search-actions">
             <span class="muted"
-              >精确匹配整个单元格 · 最多 100 行<br /><kbd>Ctrl</kbd> /
+              >默认精确匹配整格 · 最多 100 行<br /><kbd>Ctrl</kbd> /
               <kbd>⌘</kbd> + <kbd>Enter</kbd> 搜索</span
             ><button id="searchButton" type="button">
               搜索资料 <span aria-hidden="true">→</span>
