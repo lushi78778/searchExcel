@@ -49,6 +49,8 @@ func RegisterRoutes(r *gin.Engine, fsSvc *service.FileService, searchSvc *servic
 		api.POST("/search/export", searchH.ExportXLSX)
 		api.POST("/system/rebuild", systemH.RebuildIndex)
 		api.POST("/system/clear", systemH.ClearAllData)
+		api.GET("/system/batches", systemH.ListBatches)
+		api.POST("/system/batches/delete", systemH.DeleteBatch)
 		api.GET("/download", systemH.DownloadFile)
 		api.GET("/system/progress", systemH.StreamProgress)
 	}
@@ -79,7 +81,7 @@ func localRequestGuard() gin.HandlerFunc {
 					return
 				}
 			}
-			if c.Request.Method == http.MethodPost && (c.Request.URL.Path == "/api/system/clear" || c.Request.URL.Path == "/api/system/rebuild") {
+			if c.Request.Method == http.MethodPost && (c.Request.URL.Path == "/api/system/clear" || c.Request.URL.Path == "/api/system/rebuild" || c.Request.URL.Path == "/api/system/batches/delete") {
 				if ct := strings.ToLower(c.ContentType()); (ct == "application/x-www-form-urlencoded" || ct == "multipart/form-data" || ct == "text/plain") && c.GetHeader("X-Requested-With") != "searchExcel" {
 					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "已拦截跨站表单请求，请在搜表页面内操作"})
 					return

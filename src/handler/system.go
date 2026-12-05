@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -196,4 +197,53 @@ func (h *SystemHandler) RebuildIndex(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusAccepted, gin.H{"message": "已开始重新整理，完成前会保留原有搜索数据"})
+}
+
+func (h *SystemHandler) ListBatches(c *gin.Context) {
+	job := h.broker.Snapshot()
+	if job.Running {
+		c.JSON(http.StatusOK, gin.H{"running": true, "batches": []service.BatchSummary{}})
+		return
+	}
+	batches, err := h.searchService.ListBatches()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "无法读取已导入批次列表，请稍后重试"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"running": false, "batches": batches})
+}
+
+func (h *SystemHandler) DeleteBatch(c *gin.Context) {
+	var req struct {
+		Name string `json:"name" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请指定要删除的导入批次"})
+		return
+	}
+	if !h.broker.TryStart("正在删除所选导入批次…") {
+		c.JSON(http.StatusConflict, gin.H{"error": service.ErrBusy.Error()})
+		return
+	}
+	if err := service.EnterJob(nil); err != nil {
+		h.finishError(c, err)
+		return
+	}
+	defer service.LeaveJob()
+	if err := h.searchService.DeleteBatch(req.Name); err != nil {
+		if errors.Is(err, service.ErrInvalidBatch) || errors.Is(err, service.ErrBatchNotFound) {
+			h.broker.Notify(sse.ProgressUpdate{Step: "error", Level: "error", Message: err.Error()})
+			code := http.StatusBadRequest
+			if errors.Is(err, service.ErrBatchNotFound) {
+				code = http.StatusNotFound
+			}
+			c.JSON(code, gin.H{"error": err.Error()})
+			return
+		}
+		h.finishError(c, err)
+		return
+	}
+	msg := fmt.Sprintf("已删除导入批次「%s」及其索引", req.Name)
+	h.broker.Notify(sse.ProgressUpdate{Step: "finished", Message: msg})
+	c.JSON(http.StatusOK, gin.H{"message": msg})
 }

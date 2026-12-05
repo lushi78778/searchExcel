@@ -32,7 +32,12 @@ document.addEventListener("DOMContentLoaded", () => {
     $("dropzone").classList.toggle("busy", busy || !serverWritable);
     $("rebuildButton").disabled = busy;
     $("clearButton").disabled = busy;
+    $("refreshBatchesButton").disabled = busy;
     $("searchButton").disabled = searching || uploading || running;
+    if (document.querySelectorAll) {
+      const buttons = document.querySelectorAll(".batch-delete");
+      for (let i = 0; i < buttons.length; i++) buttons[i].disabled = busy;
+    }
   }
   function log(message, type = "", timeText = "") {
     const box = $("logContainer");
@@ -132,6 +137,88 @@ document.addEventListener("DOMContentLoaded", () => {
     if (wasRunning && !running) {
       if (polling) refreshAfterPoll = true;
       else refresh();
+      if ($("settingsPanel").open) loadBatches();
+    }
+  }
+  async function loadBatches() {
+    const box = $("batchList");
+    if (!box) return;
+    if (running || uploading) {
+      box.replaceChildren();
+      const tip = document.createElement("p");
+      tip.className = "muted";
+      tip.textContent = "正在处理任务，完成后自动刷新批次列表。";
+      box.append(tip);
+      return;
+    }
+    try {
+      const data = await request("/api/system/batches", {}, 8000);
+      const batches = Array.isArray(data.batches) ? data.batches : [];
+      box.replaceChildren();
+      if (!batches.length) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "暂无已导入批次。";
+        box.append(empty);
+        return;
+      }
+      for (const batch of batches) {
+        const row = document.createElement("div");
+        row.className = "batch-row";
+        const info = document.createElement("div");
+        info.className = "batch-info";
+        const name = document.createElement("div");
+        name.className = "batch-name";
+        name.textContent = batch.name;
+        const meta = document.createElement("div");
+        meta.className = "batch-meta";
+        meta.textContent =
+          batch.files + " 个文件 · " + batch.rows + " 行 · " + batch.updated_at;
+        info.append(name, meta);
+        const del = document.createElement("button");
+        del.className = "danger small batch-delete";
+        del.type = "button";
+        del.textContent = "删除批次";
+        del.disabled = running || uploading;
+        del.addEventListener("click", async () => {
+          if (
+            running ||
+            uploading ||
+            !confirm(
+              "确定删除导入批次「" +
+                batch.name +
+                "」及其关联搜索索引吗？此操作无法撤销。",
+            )
+          )
+            return;
+          uploading = true;
+          lock();
+          try {
+            const resp = await request("/api/system/batches/delete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ name: batch.name }),
+            });
+            queryToken++;
+            status("managementStatus", resp.message, "success");
+            await refresh();
+          } catch (e) {
+            status("managementStatus", e.message, "error");
+          } finally {
+            uploading = false;
+            lock();
+            loadBatches();
+          }
+        });
+        row.append(info, del);
+        box.append(row);
+      }
+    } catch (e) {
+      box.replaceChildren();
+      const tip = document.createElement("p");
+      tip.className = "muted";
+      tip.textContent = "批次列表读取失败，请点击刷新重试。";
+      box.append(tip);
     }
   }
   async function refresh() {
@@ -510,12 +597,17 @@ document.addEventListener("DOMContentLoaded", () => {
       resultPage = resultPageCount = 1;
       status("searchStatus", "");
       await refresh();
+      if ($("settingsPanel").open) loadBatches();
     } catch (e) {
       status("managementStatus", e.message, "error");
     } finally {
       uploading = false;
       lock();
     }
+  });
+  $("refreshBatchesButton").addEventListener("click", loadBatches);
+  $("settingsPanel").addEventListener("toggle", () => {
+    if ($("settingsPanel").open) loadBatches();
   });
   // 为 CSV 中可能被识别为公式的内容加上文本前缀。
   $("exportButton").addEventListener("click", async () => {

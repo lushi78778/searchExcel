@@ -148,7 +148,7 @@
           </div>
         </div>
       </section>
-      <details class="card settings">
+      <details id="settingsPanel" class="card settings">
         <summary>
           资料管理与处理记录 <span class="muted">一般不需要操作</span>
         </summary>
@@ -168,6 +168,17 @@
               <p>删除所有已上传文件和搜索数据，无法撤销。</p>
             </div>
             <button id="clearButton" class="danger">清空全部数据</button>
+          </div>
+          <div class="batch-section">
+            <div class="batch-head">
+              <h3>已导入批次</h3>
+              <button id="refreshBatchesButton" class="secondary small" type="button">
+                刷新列表
+              </button>
+            </div>
+            <div id="batchList" class="batch-list">
+              <p class="muted">展开资料管理后自动加载批次列表。</p>
+            </div>
           </div>
           <h3>最近处理记录</h3>
           <div id="logContainer" class="log-box" role="log">

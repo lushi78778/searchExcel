@@ -1,11 +1,13 @@
 package integration
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -214,4 +216,89 @@ func TestClearAllDataConcurrentWithStatusPollingAndWriteProbes(t *testing.T) {
 	close(stop)
 	wg.Wait()
 	expectLibraryHits(t, ss, 0)
+}
+
+func TestListAndDeleteSingleImportBatch(t *testing.T) {
+	old := config.Conf.Paths.FilesPath
+	t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+	root := t.TempDir()
+	config.Conf.Paths.FilesPath = root
+
+	writeBatch := func(batchName, keyword string) {
+		t.Helper()
+		dir := filepath.Join(root, batchName)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		f := excelize.NewFile()
+		defer f.Close()
+		_ = f.SetCellStr("Sheet1", "A1", "编号")
+		_ = f.SetCellStr("Sheet1", "A2", keyword)
+		out, err := os.Create(filepath.Join(dir, "sample.xlsx"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Write(out); err != nil {
+			out.Close()
+			t.Fatal(err)
+		}
+		_ = out.Close()
+	}
+	writeBatch("导入-甲批次-1001", "BATCH-ALPHA")
+	writeBatch("导入-乙批次-1002", "BATCH-BETA")
+
+	ss := testSearcher(t)
+	if err := service.NewIndexerService(ss, sse.NewBroker()).IndexDirectory(root, false); err != nil {
+		t.Fatal(err)
+	}
+	engine := libraryRouter(ss)
+
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/system/batches", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("获取批次列表失败：%d %s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Batches []service.BatchSummary `json:"batches"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Batches) != 2 {
+		t.Fatalf("预期 2 个批次，实际 %d：%+v", len(listResp.Batches), listResp.Batches)
+	}
+	for _, b := range listResp.Batches {
+		if b.Files != 1 || b.Rows != 1 {
+			t.Fatalf("批次统计异常：%+v", b)
+		}
+	}
+
+	// 非法路径名必须被拒绝。
+	for _, bad := range []string{"../outside", ".failed", "a/b"} {
+		rec = httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/system/batches/delete", strings.NewReader(`{"name":"`+bad+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		engine.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("非法批次名 %q 未拒绝：%d", bad, rec.Code)
+		}
+	}
+
+	// 删除单个批次后，仅该批次文件和索引被删除，另一批次完好保留。
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/system/batches/delete", strings.NewReader(`{"name":"导入-甲批次-1001"}`))
+	req.Header.Set("Content-Type", "application/json")
+	engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("删除单批次失败：%d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "导入-甲批次-1001")); !os.IsNotExist(err) {
+		t.Fatalf("甲批次目录未删除：%v", err)
+	}
+	if _, hits, err := ss.SearchByID("BATCH-ALPHA"); err != nil || hits != 0 {
+		t.Fatalf("甲批次索引未清理：hits=%d err=%v", hits, err)
+	}
+	if _, hits, err := ss.SearchByID("BATCH-BETA"); err != nil || hits != 1 {
+		t.Fatalf("乙批次索引被误删：hits=%d err=%v", hits, err)
+	}
 }
