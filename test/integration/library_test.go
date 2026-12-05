@@ -380,3 +380,44 @@ func TestBatchDeleteRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestBatchStatisticsMixMetadataAndLegacyRows(t *testing.T) {
+	root := t.TempDir()
+	old := config.Conf.Paths.FilesPath
+	config.Conf.Paths.FilesPath = root
+	t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+	for _, name := range []string{"modern", "legacy"} {
+		path := filepath.Join(root, name, "sample.xls")
+		if err := os.Mkdir(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ss := testSearcher(t)
+	if _, err := ss.GetDB().Exec(`
+ INSERT INTO excel_indexed_files(file_path,size,mtime_ns,row_count) VALUES('files:/modern/sample.xls',0,0,5);
+ INSERT INTO excel_sheets(id,file_path,sheet_name,header_json) VALUES
+   (1,'files:/modern/sample.xls','Sheet1','[]'), (2,'files:/legacy/sample.xls','Sheet1','[]');
+ INSERT INTO excel_sheets(id,file_path,sheet_name,header_json) VALUES(3,?,'旧路径别名','[]');
+ INSERT INTO excel_rows(sheet_id,row_number,data_json) VALUES(1,2,'[]'),(2,2,'[]'),(2,3,'[]'),(3,2,'[]');`, filepath.Join(root, "modern", "sample.xls")); err != nil {
+		t.Fatal(err)
+	}
+	batches, err := ss.ListBatches()
+	if err != nil || len(batches) != 2 {
+		t.Fatalf("批次统计失败：%+v，%v", batches, err)
+	}
+	wantRows := map[string]int{"modern": 5, "legacy": 2}
+	for _, batch := range batches {
+		if batch.Files != 1 || batch.Rows != wantRows[batch.Name] {
+			t.Fatalf("批次统计异常：%+v", batch)
+		}
+	}
+	if _, err := ss.GetDB().Exec("DROP TABLE excel_rows"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ss.ListBatches(); err == nil {
+		t.Fatal("旧数据统计失败时不应返回部分结果")
+	}
+}

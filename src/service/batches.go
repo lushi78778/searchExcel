@@ -63,55 +63,40 @@ func (s *SearcherService) ListBatches() ([]BatchSummary, error) {
 		return []BatchSummary{}, nil
 	}
 
-	// 从 excel_indexed_files 聚合各批次的文件数和行数；旧库未建元数据时回退统计 excel_sheets。
-	rows, err := s.db.Query(`SELECT file_path, row_count FROM excel_indexed_files`)
+	// 只有缺少行数元数据的旧文件参与明细聚合。先使用正式存储路径的元数据，再处理旧路径别名。
+	rows, err := s.db.Query(`
+ SELECT file_path, row_count FROM (
+   SELECT file_path, row_count, 0 AS legacy FROM excel_indexed_files
+   UNION ALL
+   SELECT s.file_path, COUNT(r.id) AS row_count, 1 AS legacy
+   FROM excel_sheets s LEFT JOIN excel_rows r ON r.sheet_id=s.id
+   WHERE NOT EXISTS (SELECT 1 FROM excel_indexed_files f WHERE f.file_path=s.file_path)
+   GROUP BY s.file_path
+ )
+ ORDER BY legacy`)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	countedPaths := map[string]bool{}
 	for rows.Next() {
 		var stored string
 		var count int
 		if err := rows.Scan(&stored, &count); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		resolved := resolveIndexPath(stored)
+		if countedPaths[resolved] {
+			continue
+		}
 		countedPaths[resolved] = true
-		if batch := topBatchName(root, resolved); batch != "" {
-			if item := byName[batch]; item != nil {
-				item.summary.Files++
-				item.summary.Rows += count
-			}
+		if item := byName[topBatchName(root, resolved)]; item != nil {
+			item.summary.Files++
+			item.summary.Rows += count
 		}
 	}
-	rowErr := rows.Err()
-	rows.Close()
-	if rowErr != nil {
-		return nil, rowErr
-	}
-
-	legacyRows, err := s.db.Query(`SELECT s.file_path, COUNT(r.id) FROM excel_sheets s LEFT JOIN excel_rows r ON r.sheet_id=s.id GROUP BY s.file_path`)
-	if err == nil {
-		for legacyRows.Next() {
-			var stored string
-			var count int
-			if scanErr := legacyRows.Scan(&stored, &count); scanErr != nil {
-				break
-			}
-			resolved := resolveIndexPath(stored)
-			if countedPaths[resolved] {
-				continue
-			}
-			countedPaths[resolved] = true
-			if batch := topBatchName(root, resolved); batch != "" {
-				if item := byName[batch]; item != nil {
-					item.summary.Files++
-					item.summary.Rows += count
-				}
-			}
-		}
-		legacyRows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	list := make([]*batchMeta, 0, len(byName))
