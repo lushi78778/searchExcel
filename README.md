@@ -8,7 +8,7 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
-**当前迭代版本 v2.8.20** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
+**当前迭代版本 v2.8.21** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
 
 ## 一般使用流程
 
@@ -112,8 +112,7 @@
 欢迎在 [GitHub 仓库](https://github.com/lushi78778/searchExcel) 查看对应版本的源码、依赖、构建流程与提交记录。开源和测试通过不代表经过独立安全审计，也不构成安全或兼容性保证。
 
 - `src/xlsimport/` 参考 LibreOffice XLS 导入逻辑实现，采用 MPL-2.0，并保留原始 Apache-2.0 历史声明；来源及许可见 [NOTICE](third_party/xlsimport/NOTICE)、[MPL-2.0](third_party/xlsimport/LICENSE)、[Apache-2.0](third_party/xlsimport/LICENSE-APACHE)。
-- 原生包和 Docker 镜像随附转换模块的许可、来源说明及参与构建的 Go 源码。
-- Gin、Excelize、mscfb、modernc.org/sqlite 等第三方依赖遵循各自许可。
+- 程序包按实际构建依赖随附 Go 工具链和第三方模块的许可证、NOTICE 及组件清单。移植代码的维护约定和各发行形式的许可材料目录见 [第三方许可与代码来源](docs/THIRD_PARTY.md)。
 
 ## 免责声明
 

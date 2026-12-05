@@ -1,6 +1,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+// 许可范围与来源参见 third_party/xlsimport/NOTICE。
 //
 // 默认工作簿保护密码 ("VelvetSweatshop") 验证与解密参考：
 // LibreOffice sc/source/filter/excel/xicontent.cxx (XclImpDecryptHelper / XclImpBiff8StdDecrypter / XclImpBiff8CryptoAPIDecrypter)

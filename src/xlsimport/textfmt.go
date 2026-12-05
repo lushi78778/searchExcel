@@ -1,6 +1,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+// 许可范围与来源参见 third_party/xlsimport/NOTICE。
 //
 // 对齐 LibreOffice Calc 对 .xls 扩展名下常见非 OLE 格式（OOXML ZIP、Excel 2003 XML、HTML 表格）的自动识别与导入。
 package xlsimport

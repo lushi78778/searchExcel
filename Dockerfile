@@ -14,6 +14,7 @@ RUN go mod download
 COPY . .
 
 RUN CGO_ENABLED=0 go build -ldflags="-w -s" -o /app/searchExcel ./src/cmd/server
+RUN go run ./scripts/licensebundle -binary /app/searchExcel -output /app/licenses
 
 # 第二阶段只打包原生程序与 XLS 模块的许可材料。
 FROM ${RUNTIME_IMAGE}
@@ -23,6 +24,7 @@ LABEL maintainer="lushi78778"
 WORKDIR /app
 
 COPY --from=builder /app/searchExcel .
+COPY --from=builder /app/licenses ./licenses
 COPY ./third_party/xlsimport/LICENSE ./third_party/xlsimport/LICENSE-APACHE ./third_party/xlsimport/NOTICE ./licenses/xlsimport/
 COPY ./src/xlsimport/*.go ./licenses/xlsimport/source/
 

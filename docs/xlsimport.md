@@ -6,6 +6,8 @@
 
 ## 来源与许可
 
+维护移植代码时，请按文件保留 SPDX 标识和上游来源，归档方式见 [第三方许可与代码来源](THIRD_PARTY.md)。
+
 参考 LibreOffice 的 XLS 导入逻辑，移植记录读取、Unicode 续段及数值格式处理，不移植完整 Calc 引擎。固定参考版本与来源文件见 [NOTICE](../third_party/xlsimport/NOTICE)。
 
 `src/xlsimport/` 使用 MPL-2.0，保留原始 Apache-2.0 历史声明。原生包和 Docker 镜像提供参与构建的 Go 源码及许可证；`mscfb`、`excelize` 等依赖保持各自许可。本模块不是 LibreOffice 官方发布，也没有获得其背书。

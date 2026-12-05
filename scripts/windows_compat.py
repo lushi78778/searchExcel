@@ -188,6 +188,7 @@ def build(cache, output):
     env = dict(os.environ, GOROOT=str(sdk), GOTOOLCHAIN="local", CGO_ENABLED="0", GOOS="windows", GOARCH="amd64", GOAMD64="v1", GOFLAGS="", GOWORK="off")
     env["GOCACHE"] = str(cache / "build-cache")
     go = str(sdk / "bin/go")
+    host_env = {key: value for key, value in env.items() if key not in {"GOOS", "GOARCH", "GOAMD64"}}
     with tempfile.TemporaryDirectory(prefix="windows-package-", dir=cache) as temporary:
         package = Path(temporary) / "searchExcel_windows_amd64"
         package.mkdir()
@@ -198,6 +199,8 @@ def build(cache, output):
         if "CGO_ENABLED=0" not in binary_settings or "GOAMD64=v1" not in binary_settings:
             raise ValueError("程序内记录的 CGO 或 CPU 构建选项不符合预期")
         copy_runtime_materials(package)
+        subprocess.run([go, "run", "./scripts/licensebundle", "-go", go, "-binary", str(binary),
+                        "-output", str(package / "licenses")], cwd=ROOT, env=host_env, check=True)
         build_info = {"status": "preview", "toolchain": receipt,
                       "target": "windows/amd64", "GOAMD64": "v1", "CGO_ENABLED": "0", "pe": pe_info,
                       "binary_sha256": digest(binary), "binary_build_settings": binary_settings,
@@ -215,6 +218,8 @@ def build(cache, output):
         shutil.copyfile(ROOT / "test/compat/check.bat", checker / "check.bat")
         shutil.copyfile(ROOT / "docs/WINDOWS_COMPAT.md", checker / "README.md")
         shutil.copytree(VENDOR, checker / "licenses/go-win7")
+        subprocess.run([go, "run", "./scripts/licensebundle", "-go", go, "-binary", str(checker / "searchExcel-check.exe"),
+                        "-output", str(checker / "licenses")], cwd=ROOT, env=host_env, check=True)
         zip_tree(checker, output / "searchExcel_windows_check.zip")
     write_checksums(output)
     print("兼容试用包与独立验证工具已生成：" + str(output), flush=True)

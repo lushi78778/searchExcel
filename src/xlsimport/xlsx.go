@@ -1,6 +1,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+// 许可范围与来源参见 third_party/xlsimport/NOTICE。
 //
 // 内置数值格式表参考 LibreOffice xlstyle.cxx (spBuiltInNumFmts) 与 Excelize langNumFmt。
 package xlsimport

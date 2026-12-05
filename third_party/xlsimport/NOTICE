@@ -7,6 +7,12 @@ https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380
 https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/xicontent.cxx
 https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/read.cxx
 https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/xistyle.cxx
+https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/impop.cxx
+https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/xltools.cxx
+https://github.com/LibreOffice/core/blob/fe2b90ec4bb3d6adde67bcfe18adae350399380b/sc/source/filter/excel/xlstyle.cxx
+
+Excelize 的语言相关格式表也是 xlsx.go 的参考资料，版本由 go.mod 锁定。
+可在其 Go 模块的 numfmt.go 中查阅 langNumFmt；随包提供 Excelize 的许可。
 
 参考文件的原始许可声明：
 

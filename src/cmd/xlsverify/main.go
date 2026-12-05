@@ -1,6 +1,8 @@
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// SPDX-License-Identifier: MPL-2.0
+// 许可范围与来源参见 third_party/xlsimport/NOTICE。
 //
 // xlsverify 对照 XLS 解析结果与参考 XLSX 的单元格显示值。
 package main

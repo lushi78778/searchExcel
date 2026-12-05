@@ -57,6 +57,7 @@ for target in "${TARGETS[@]}"; do
         case "$source" in *_test.go) continue ;; esac
         cp "$source" "$license_dir/source/"
     done
+    go run ./scripts/licensebundle -binary "$output_dir/$binary_name" -output "$output_dir/licenses"
     if [ "$target_os" = windows ]; then
         # 与源码启动器共用 ASCII 内容；显式生成 CRLF，避免 cmd 错误拆分 UTF-8 行。
         awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' scripts/start.bat > "$output_dir/start.bat"
