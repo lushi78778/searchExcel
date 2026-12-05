@@ -302,3 +302,81 @@ func TestListAndDeleteSingleImportBatch(t *testing.T) {
 		t.Fatalf("乙批次索引被误删：hits=%d err=%v", hits, err)
 	}
 }
+
+func TestBatchDeleteRecovery(t *testing.T) {
+	for _, scenario := range []string{"未提交", "已提交", "同名冲突", "写入提交标记失败"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			old := config.Conf.Paths.FilesPath
+			config.Conf.Paths.FilesPath = root
+			t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+			const batchName = "导入-恢复测试"
+			batch := filepath.Join(root, batchName)
+			if err := os.Mkdir(batch, 0755); err != nil {
+				t.Fatal(err)
+			}
+			const filename = "sample.xls"
+			source := filepath.Join(batch, filename)
+			if err := os.WriteFile(source, []byte("<table><tr><td>编号</td></tr><tr><td>"+sampleKeyword+"</td></tr></table>"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ss := testSearcher(t)
+			if err := service.NewIndexerService(ss, sse.NewBroker()).IndexDirectory(root, false); err != nil {
+				t.Fatal(err)
+			}
+			stage := filepath.Join(root, service.BatchDeleteStagingDirectory)
+			if scenario == "写入提交标记失败" {
+				if _, err := ss.GetDB().Exec(`CREATE TRIGGER reject_batch_commit BEFORE INSERT ON pending_batch_delete BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`); err != nil {
+					t.Fatal(err)
+				}
+				if err := ss.DeleteBatch(batchName); err == nil {
+					t.Fatal("预期删除失败并回滚")
+				}
+			} else {
+				if err := os.Mkdir(stage, 0700); err != nil {
+					t.Fatal(err)
+				}
+				stagedBatch := filepath.Join(stage, batchName)
+				if err := os.Rename(batch, stagedBatch); err != nil {
+					t.Fatal(err)
+				}
+				stagedSource := filepath.Join(stagedBatch, filename)
+				expectLibraryResponse(t, libraryRouter(ss), http.MethodGet, "/api/download?"+url.Values{"path": {stagedSource}}.Encode(), http.StatusNotFound)
+				if scenario == "同名冲突" {
+					if err := os.Mkdir(batch, 0755); err != nil {
+						t.Fatal(err)
+					}
+					if err := ss.RecoverPendingBatchDelete(); err == nil {
+						t.Fatal("预期恢复报告同名冲突")
+					}
+					if _, err := os.Stat(stagedSource); err != nil {
+						t.Fatalf("恢复失败后原件未保留：%v", err)
+					}
+					return
+				}
+				if scenario == "已提交" {
+					if _, err := ss.GetDB().Exec(`BEGIN; DELETE FROM cell_keys; DELETE FROM excel_rows; DELETE FROM excel_sheets; DELETE FROM excel_indexed_files; INSERT INTO pending_batch_delete VALUES (1); COMMIT;`); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := ss.RecoverPendingBatchDelete(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := os.Stat(stage); !os.IsNotExist(err) {
+				t.Fatalf("暂存目录仍存在：%v", err)
+			}
+			if scenario == "已提交" {
+				expectLibraryHits(t, ss, 0)
+				if _, err := os.Stat(source); !os.IsNotExist(err) {
+					t.Fatalf("已提交的批次被错误恢复：%v", err)
+				}
+				return
+			}
+			expectLibraryHits(t, ss, 1)
+			if _, err := os.Stat(source); err != nil {
+				t.Fatalf("原件未恢复：%v", err)
+			}
+		})
+	}
+}

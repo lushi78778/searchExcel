@@ -154,7 +154,8 @@ func (h *SystemHandler) DownloadFile(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只能下载已上传的文件"})
 		return
 	}
-	if rel == service.ClearStagingDirectory || strings.HasPrefix(rel, service.ClearStagingDirectory+string(os.PathSeparator)) {
+	topLevel, _, _ := strings.Cut(rel, string(os.PathSeparator))
+	if topLevel == service.ClearStagingDirectory || topLevel == service.BatchDeleteStagingDirectory {
 		c.JSON(http.StatusNotFound, gin.H{"error": "文件暂不可下载"})
 		return
 	}

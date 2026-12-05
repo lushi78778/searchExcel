@@ -22,7 +22,8 @@ func initializeSchema(db *sql.DB) error {
  CREATE TABLE IF NOT EXISTS cell_keys(value TEXT NOT NULL,row_id INTEGER NOT NULL,PRIMARY KEY(value,row_id)) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS idx_cell_keys_row ON cell_keys(row_id);
  CREATE TABLE IF NOT EXISTS excel_indexed_files(file_path TEXT PRIMARY KEY,size INTEGER NOT NULL,mtime_ns INTEGER NOT NULL,row_count INTEGER NOT NULL);
-	 CREATE TABLE IF NOT EXISTS pending_clear(committed INTEGER PRIMARY KEY CHECK(committed=1));
+ CREATE TABLE IF NOT EXISTS pending_clear(committed INTEGER PRIMARY KEY CHECK(committed=1));
+ CREATE TABLE IF NOT EXISTS pending_batch_delete(committed INTEGER PRIMARY KEY CHECK(committed=1));
  `)
 	return err
 }

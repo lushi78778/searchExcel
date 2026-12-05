@@ -17,6 +17,8 @@ var (
 	ErrBatchNotFound = errors.New("未找到指定的导入批次")
 )
 
+const BatchDeleteStagingDirectory = ".search-excel-delete-batch"
+
 type BatchSummary struct {
 	Name      string `json:"name"`
 	Files     int    `json:"files"`
@@ -130,12 +132,20 @@ func (s *SearcherService) ListBatches() ([]BatchSummary, error) {
 	return result, nil
 }
 
-// DeleteBatch 原子删除单个导入批次目录及其关联索引；若数据库提交失败则自动恢复原目录。
-func (s *SearcherService) DeleteBatch(name string) error {
+// DeleteBatch 暂存一个批次，并随索引删除提交恢复标记。
+func (s *SearcherService) DeleteBatch(name string) (err error) {
 	if name == "" || strings.HasPrefix(name, ".") || strings.ContainsAny(name, `/\`) || filepath.Base(name) != name || !filepath.IsLocal(name) {
 		return ErrInvalidBatch
 	}
+	if err := s.RecoverPendingBatchDelete(); err != nil {
+		return err
+	}
 	root := canonicalIndexPath(config.Conf.Paths.FilesPath)
+	tx, err := s.beginLibraryTransaction()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	target := filepath.Join(root, name)
 	info, err := os.Lstat(target)
 	if err != nil {
@@ -148,12 +158,6 @@ func (s *SearcherService) DeleteBatch(name string) error {
 		return ErrInvalidBatch
 	}
 	canonicalTarget := canonicalIndexPath(target)
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
 
 	var dbPath string
 	if err := tx.QueryRow("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&dbPath); err != nil {
@@ -180,25 +184,56 @@ func (s *SearcherService) DeleteBatch(name string) error {
 		}
 	}
 
-	stage, err := os.MkdirTemp(root, ".delete-batch-")
+	stage := filepath.Join(root, BatchDeleteStagingDirectory)
+	if err := os.Mkdir(stage, 0700); err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback()
+		err = errors.Join(err, s.RecoverPendingBatchDelete())
+	}()
+	if err := os.Rename(target, filepath.Join(stage, name)); err != nil {
+		return fmt.Errorf("无法移除批次目录：%w", err)
+	}
+	if _, err := tx.Exec("INSERT INTO pending_batch_delete VALUES (1)"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RecoverPendingBatchDelete 在启动和删除时恢复未提交的批次或清理已提交的暂存目录。
+func (s *SearcherService) RecoverPendingBatchDelete() error {
+	tx, err := s.beginLibraryTransaction()
 	if err != nil {
 		return err
 	}
-	stagedTarget := filepath.Join(stage, name)
-	if err := os.Rename(target, stagedTarget); err != nil {
-		_ = os.RemoveAll(stage)
-		return fmt.Errorf("无法移除批次目录：%w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		_ = os.Rename(stagedTarget, target)
-		_ = os.RemoveAll(stage)
+	defer tx.Rollback()
+	root := config.Conf.Paths.FilesPath
+	stage := filepath.Join(root, BatchDeleteStagingDirectory)
+	info, err := os.Lstat(stage)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
+	}
+	if info != nil && (!info.IsDir() || info.Mode()&os.ModeSymlink != 0) {
+		return fmt.Errorf("批次删除暂存路径不是普通目录：%s", stage)
+	}
+	var committed bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pending_batch_delete)").Scan(&committed); err != nil {
+		return err
+	}
+	if !committed {
+		if info == nil {
+			return nil
+		}
+		return restoreStagedFiles(root, stage)
 	}
 	if err := os.RemoveAll(stage); err != nil {
 		return err
 	}
-	_, _ = s.db.Exec("PRAGMA wal_checkpoint(PASSIVE);")
-	return nil
+	if _, err := tx.Exec("DELETE FROM pending_batch_delete"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func topBatchName(canonicalRoot, resolvedPath string) string {

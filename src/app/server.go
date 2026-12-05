@@ -40,6 +40,11 @@ func Run(ctx context.Context, configPath string) {
 		_ = searchSvc.Close()
 		return
 	}
+	if err := searchSvc.RecoverPendingBatchDelete(); err != nil {
+		log.Printf("无法恢复上一次批次删除：%v", err)
+		_ = searchSvc.Close()
+		return
+	}
 	indexSvc := service.NewIndexerService(searchSvc, broker)
 	indexSvc.SetContext(ctx)
 	fileSvc := service.NewFileService(indexSvc, broker)

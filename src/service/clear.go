@@ -22,7 +22,7 @@ func (s *SearcherService) ClearLibrary() (err error) {
 		return err
 	}
 	root := config.Conf.Paths.FilesPath
-	tx, err := s.beginClearTransaction()
+	tx, err := s.beginLibraryTransaction()
 	if err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func (s *SearcherService) ClearLibrary() (err error) {
 	if _, err := tx.Exec(clearSQL); err != nil {
 		return err
 	}
-	if _, err := tx.Exec("INSERT INTO pending_clear VALUES (1)"); err != nil {
+	if _, err := tx.Exec("DELETE FROM pending_batch_delete; INSERT INTO pending_clear VALUES (1)"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -76,7 +76,7 @@ func (s *SearcherService) ClearLibrary() (err error) {
 
 // RecoverPendingClear 以数据库事务的提交标记决定恢复原件或完成删除。
 func (s *SearcherService) RecoverPendingClear() error {
-	tx, err := s.beginClearTransaction()
+	tx, err := s.beginLibraryTransaction()
 	if err != nil {
 		return err
 	}
@@ -109,10 +109,10 @@ func (s *SearcherService) RecoverPendingClear() error {
 	if info == nil {
 		return nil
 	}
-	return restoreClearStage(root, stage)
+	return restoreStagedFiles(root, stage)
 }
 
-func (s *SearcherService) beginClearTransaction() (*sql.Tx, error) {
+func (s *SearcherService) beginLibraryTransaction() (*sql.Tx, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -131,7 +131,7 @@ func clearWasCommitted(tx *sql.Tx) (bool, error) {
 	return committed, err
 }
 
-func restoreClearStage(root, stage string) error {
+func restoreStagedFiles(root, stage string) error {
 	entries, err := os.ReadDir(stage)
 	if err != nil {
 		return err
