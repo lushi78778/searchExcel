@@ -109,6 +109,7 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 		header     string
 		occurrence int // 无表头时使用原始列号
 	}
+	// 原始表头和出现序号共同标识数据列，显示名称在出表时分配。
 	colIndex := map[columnKey]int{}
 	var columns []columnKey
 	rowColumns := func(doc service.SearchResult) []int {
@@ -170,6 +171,7 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 		headerRow = append(headerRow, heading)
 	}
 	original := map[string]bool{}
+	// 为输入文件中的原始表头预留名称，避免生成的后缀占用这些名称。
 	for _, col := range columns {
 		if col.header != "" {
 			original[col.header] = true

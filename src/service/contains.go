@@ -14,8 +14,8 @@ type keywordNode struct {
 	matches  []int
 }
 
-// buildKeywordMatcher builds an Aho–Corasick automaton over literal keyword bytes.
-// Match SQLite LOWER's ASCII behavior when English case is ignored.
+// buildKeywordMatcher 按关键词的字节构建 Aho–Corasick 自动机。
+// 忽略英文大小写时只折叠 ASCII 字母，与 SQLite LOWER 一致。
 func buildKeywordMatcher(queries []string, ignoreCase bool) []keywordNode {
 	nodes := []keywordNode{{next: map[byte]int{}}}
 	for queryIndex, query := range queries {

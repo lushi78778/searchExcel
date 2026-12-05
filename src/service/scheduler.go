@@ -15,22 +15,22 @@ import (
 	"github.com/shirou/gopsutil/v4/mem"
 )
 
-// Logical processors are execution slots, not physical cores. Respect affinity,
-// container quotas and an explicitly configured GOMAXPROCS in the parent.
+// workerCount 结合进程可见的逻辑处理器和 GOMAXPROCS 计算任务数。
+// 容器 CPU 配额和显式设置的 GOMAXPROCS 会影响默认值。
 func workerCount(env string, maximum int) int {
 	if n, err := strconv.Atoi(os.Getenv(env)); err == nil && n > 0 {
 		return min(n, maximum)
 	}
 	n := min(runtime.NumCPU(), runtime.GOMAXPROCS(0))
 	if n > 2 {
-		n-- // leave an execution slot for the UI, writer and other applications
+		n-- // 为网页服务、数据库写入和其他应用留一个执行槽。
 	}
 	return max(1, min(n, maximum))
 }
 
 type resourceSample struct {
 	total, available uint64
-	busy             float64 // -1 when no valid CPU interval is available
+	busy             float64 // -1 表示还没有有效的 CPU 采样区间。
 }
 
 type resourceScheduler struct {
@@ -69,7 +69,7 @@ func (s *resourceScheduler) sample() resourceSample {
 	if times, err := cpu.Times(false); err == nil && len(times) > 0 {
 		now := times[0]
 		if s.previous != nil {
-			// Guest times on Linux are already included in user/nice.
+			// Linux 的虚拟机 CPU 时间已计入 User 和 Nice。
 			totalTime := func(t cpu.TimesStat) float64 {
 				return t.User + t.System + t.Nice + t.Idle + t.Iowait + t.Irq + t.Softirq + t.Steal
 			}
@@ -84,15 +84,14 @@ func (s *resourceScheduler) sample() resourceSample {
 	return r
 }
 
-// Memory estimates guide admission; they are not hard limits for arbitrary
-// workbooks. Running files finish normally when the limit is reduced.
+// target 用内存估算控制新任务的准入。并发上限降低后，在途文件继续处理。
 func (s *resourceScheduler) target(r resourceSample) int {
 	if s.manual {
 		return s.ceiling
 	}
 	ceiling := s.ceiling
 	if r.total > 0 {
-		// G3240 / 4 GiB baseline: at most two file tasks per phase.
+		// 以 G3240 / 4 GiB 为调度参考，每阶段最多两个文件任务。
 		if r.total <= 4<<30 {
 			ceiling = min(ceiling, 2)
 		}
@@ -105,26 +104,24 @@ func (s *resourceScheduler) target(r resourceSample) int {
 		if r.available > reserve {
 			extra = (r.available - reserve) / cost
 		}
-		// Available memory excludes current workers; budget only new slots.
+		// 可用内存已扣除在途任务的占用，只估算还可加入的任务数。
 		ceiling = min(ceiling, max(1, s.active+int(extra)))
 		if r.available < reserve {
 			ceiling = 1
 		}
 	} else {
-		// Failed sampling never authorizes additional parallel work.
+		// 采样失败时保持或降低并发。
 		return min(s.limit, 2)
 	}
 	n := s.limit
-	// Start XLS conversion gently on the reference machine, then allow the
-	// second CPU to participate once a real idle interval has been sampled.
+	// 低内存设备的独立 XLS 转换从单任务开始，后续根据 CPU 空闲采样增加并发。
 	if s.last.IsZero() && s.name == "CONVERT_WORKERS" && r.total <= 4<<30 {
 		return min(1, ceiling)
 	}
 	if r.busy >= 0 && r.busy < .85 {
 		n++
 	}
-	// High CPU usage may be our own work. Do not oscillate by throttling
-	// workers solely because they successfully saturated their processors.
+	// 高 CPU 占用可能来自当前任务。仅据此降低并发会造成反复升降。
 	return max(1, min(n, ceiling))
 }
 

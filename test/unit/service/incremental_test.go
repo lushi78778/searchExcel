@@ -52,8 +52,7 @@ func TestIncrementalRebuildReusesUnchangedFilesAndUpdatesOnlyChanges(t *testing.
 		t.Fatal(err)
 	}
 	ss = open()
-	// A clear-and-reload would delete KEEP and abort. The unchanged file must
-	// retain its existing keys while the transaction updates its neighbors.
+	// 触发器阻止删除 KEEP，用于验证新增和变更文件的事务会复用未变更文件的索引。
 	if _, err := ss.GetDB().Exec(`CREATE TRIGGER retain_unchanged BEFORE DELETE ON cell_keys WHEN old.value='KEEP' BEGIN SELECT RAISE(ABORT,'unchanged key deleted'); END`); err != nil {
 		t.Fatal(err)
 	}

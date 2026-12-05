@@ -2,7 +2,15 @@
 
 目标是让 Windows 7 SP1 64 位和 Windows 10 64 位共用一个纯 Go 程序包，解压即用。**单独的 Windows x64 兼容包使用带 Win7 补丁的 Go 1.26.11。** 当前迭代仍待目标机器复验。标准 Windows 包使用官方工具链，要求 Windows 10 或以上。
 
-## 已完成的验证
+## 兼容验证记录
+
+| 版本或环境 | 验证范围 |
+| --- | --- |
+| `v2.8.9-rc.1` 标签包 | Windows Server 2022 运行实际交付程序，七项自动检查通过。 [运行报告](https://github.com/lushi78778/searchExcel/releases/download/v2.8.9-rc.1/windows-check-report.json) |
+| Windows 7 SP1 开发构建 | UTM 仿真中验证上传、检索、下载和 CSV，详细环境见下节 |
+| 实体机 | Win7 SP1 / Win10 的浏览器交互及低配置、大批次性能按机器记录，当前迭代待复验 |
+
+### Windows 7 SP1 仿真记录
 
 2026-12-03，我们在 UTM 5.0.9 的全新 Windows 7 SP1 64 位系统上验证了 Go 1.24.13 开发构建。
 
@@ -24,12 +32,12 @@
 ## 下载后的测试
 
 1. 完整解压 `searchExcel_windows_amd64_win7_preview.zip`，在有写入权限的目录双击 `start.bat`。
-2. 保留程序窗口。Firefox 115 ESR 已完成本次页面验证；若默认浏览器太旧，请复制程序显示的地址到兼容浏览器中。Chrome 109 仍待单独验收，暂不支持 Internet Explorer。
+2. 保留程序窗口。上面的 Win7 仿真记录使用 Firefox 115 ESR。若默认浏览器太旧，请复制程序显示的地址到兼容浏览器中。Chrome 109 仍待单独验收，暂不支持 Internet Explorer。
 3. 使用合成或已备份资料验证上传、进度、搜索、原件下载和 CSV 导出。不要覆盖原来的程序与数据。
 4. 独立验证工具位于 `searchExcel_windows_check.zip`，解压后将 `searchExcel-check.exe`、`check.bat` 复制到待测程序的 `searchExcel.exe` 旁边，双击 `check.bat`。
 5. 工具只在系统临时目录生成合成 XLS、XLSX、递归 ZIP 和损坏文件，启动独立的待测进程。完成后生成 `windows-check-report.json`，不读取、导入或修改原有资料库。
 
-自动验证覆盖中文、空格与括号目录、空闲端口选择、页面资源、递归 ZIP、真实 BIFF XLS 直接索引、异常文件跳过、精确搜索、来源下载、进程异常结束后的数据库恢复，以及清空合成资料。**自动打开浏览器、页面交互、CSV 导出和 Ctrl+C 退出仍需人工检查。**
+自动验证覆盖中文临时目录与空闲端口、页面资源、递归 ZIP 与 BIFF XLS 直接索引、异常文件跳过、搜索与原件下载、异常退出后的恢复、增量整理，以及清空合成资料。自动打开浏览器、页面交互、导出和 Ctrl+C 退出由人工复验。
 
 在 Win7、Win10 分别验证，记录系统补丁、浏览器版本、可用内存和实际结果。初步性能验收目标为双核、4GB 内存；自动检查里的小样本不构成大批量性能结论。
 

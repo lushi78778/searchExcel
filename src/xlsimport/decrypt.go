@@ -104,7 +104,7 @@ type cryptoAPIDecrypter struct {
 }
 
 func newCryptoAPIDecrypter(payload []byte) biffDecrypter {
-	// EncryptionHeader: Flags(4) + HeaderSize(4) + HeaderBytes(HeaderSize) + EncryptionVerifier(...)
+	// 加密记录依次保存标志位、头部长度、加密头和验证数据，括号中的数字表示字节数。
 	if len(payload) < 8 {
 		return nil
 	}

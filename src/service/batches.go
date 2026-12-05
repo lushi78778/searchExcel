@@ -173,6 +173,7 @@ func (s *SearcherService) DeleteBatch(name string) (err error) {
 	if err := os.Mkdir(stage, 0700); err != nil {
 		return err
 	}
+	// 先释放写锁，再根据数据库中实际存在的提交标记处理暂存目录。
 	defer func() {
 		_ = tx.Rollback()
 		err = errors.Join(err, s.RecoverPendingBatchDelete())

@@ -54,7 +54,7 @@ func (s *FileService) SetContext(ctx context.Context) {
 	s.ctx = ctx
 }
 
-// UseFileWorkers must be called before serving requests.
+// UseFileWorkers 在 HTTP 服务开始接收请求前启用文件处理子进程。
 func (s *FileService) UseFileWorkers(executable string) {
 	s.worker = fileWorker{executable: executable}
 	if s.indexer != nil {
@@ -179,7 +179,7 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 	return s.startJob(dest, false, paths, skipped)
 }
 
-// ProcessDirectory 索引目录下的原始表格，失败时将新批次隔离到 .failed。
+// ProcessDirectory 索引目录下的原始表格，遇到系统错误时尝试隔离新批次。
 func (s *FileService) ProcessDirectory(dir string, rebuild bool, known ...string) {
 	s.processDirectory(dir, rebuild, known, 0)
 }

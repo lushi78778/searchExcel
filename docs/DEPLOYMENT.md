@@ -28,7 +28,7 @@ docker compose port search-excel-app 8080
 | `./files/` | `/app/files/` |
 | `./data.db` | `/app/data.db` |
 
-正常停止容器后再备份这些数据；重建镜像或容器不会自动清空上述挂载。保留数据库辅助日志（若有），不要在整理过程中手动删除文件或强制结束进程。
+备份前先用 `docker compose stop` 正常停止服务，再一起备份主机上的 `files/` 和 `data.db`。SQLite 的 `data.db-wal`、`data.db-shm` 可能位于容器内的 `/app/`，默认 Compose 只挂载数据库主文件。容器异常退出时，先保留原容器和辅助文件，再排查或恢复数据库。重建镜像会继续使用这两个主机挂载。
 
 ## 常用命令
 
@@ -54,10 +54,10 @@ docker compose up -d --build --wait
 
 这些版本是当前仓库中的构建默认值，不表示外部镜像源始终可用。运行镜像只携带 Go 程序与许可源码，不安装 LibreOffice、Office、字体组件或 C/C++ 转换工具。
 
-Compose 默认启用按容器与主机资源的自动并发调度；如需手动固定并发，可显式设置环境变量：
+Compose 默认按容器与主机资源自动调度。网页上传和重新整理使用解压与索引并发设置。
 
 ```bash
-EXTRACT_WORKERS=2 INDEX_WORKERS=2 CONVERT_WORKERS=1 docker compose up -d --wait
+EXTRACT_WORKERS=2 INDEX_WORKERS=2 docker compose up -d --wait
 ```
 
 容器有目录写入问题时，检查主机目录权限及 Docker 的文件共享设置。其他可选配置见 [开发指南](DEVELOPMENT.md)。

@@ -20,7 +20,7 @@ import (
 	"github.com/xuri/nfp"
 )
 
-// BuildXLSX 构建用于数据检索的值工作簿；对齐 LibreOffice 对单元格值、工作表名与内置/自定义数值格式的宽容处理。
+// BuildXLSX 构建供独立转换和对照工具使用的值工作簿，保留单元格位置和数值格式。
 func (b *Workbook) BuildXLSX(ctx context.Context) (f *excelize.File, err error) {
 	if len(b.Sheets) == 0 {
 		return nil, ErrMalformed
@@ -162,8 +162,8 @@ func (b *Workbook) calendarFormat(id uint16) bool {
 	return month && !clock
 }
 
-// Excelize 2.11 applies the 1900 leap-year adjustment to early 1904 calendar dates.
-// Format an equivalent 1900 serial and cache the display text in the searchable copy.
+// Excelize 2.11 会把 1900 年闰年补偿用于 1904 日期系统的早期日期。
+// 将日期序号换算到 1900 日期系统后，再生成相应的显示值。
 func formatEarly1904Date(file *excelize.File, serial float64, style int) (string, error) {
 	const daysBetweenEpochs = 1462
 	if err := file.SetCellFloat("Sheet1", "A1", serial+daysBetweenEpochs, -1, 64); err != nil {

@@ -249,7 +249,7 @@ func (w *indexWriter) discardFile(path string) error {
 	return nil
 }
 func (w *indexWriter) write(batch indexBatch) error {
-	// Both callers resolve workbook paths before reading their rows.
+	// 调用方在读取工作簿之前统一了来源路径。
 	if err := w.beginFile(batch.path); err != nil {
 		return err
 	}
@@ -313,7 +313,7 @@ func (w *indexWriter) write(batch indexBatch) error {
 	if err != nil {
 		return err
 	}
-	// Bind a single document for the bounded batch instead of two SQL parameters per key.
+	// 将本批数据行与检索键封装为一个 JSON 参数，避免每个键分别绑定两个参数。
 	const insertKeys = `INSERT INTO cell_keys(value,row_id)
 	 SELECT key.value, json_extract(row.value,'$.id')
 	 FROM json_each(?) AS row CROSS JOIN json_each(row.value,'$.keys') AS key`

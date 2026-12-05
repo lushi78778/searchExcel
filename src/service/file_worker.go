@@ -56,7 +56,7 @@ func (e *workerInterrupted) Error() string {
 	return fmt.Sprintf("%s子进程中断：%v", stage, e.cause)
 }
 
-// Recycle to release retained heap after batches of workbooks of mixed sizes.
+// 子进程处理一定数量的请求后退出，释放解析不同大小工作簿时保留的堆内存。
 const workerJobsPerProcess = 32
 
 type workerRequest struct {
@@ -74,7 +74,7 @@ type workerProcess struct {
 	accepted bool
 }
 
-// reuse 返回可跨阶段复用的子进程池；若已有容量足够的池则直接沿用，不重复启停进程。
+// reuse 在调用方指定的生命周期内复用子进程。已有池由创建它的调用方负责关闭。
 func (w fileWorker) reuse(poolCtx context.Context, count int) (fileWorker, func()) {
 	if w.executable == "" || w.idle != nil {
 		return w, func() {}
@@ -205,7 +205,7 @@ func (w fileWorker) run(ctx context.Context, req workerRequest, emit func(worker
 			return workerFrame{}, ctx.Err()
 		}
 		if !accepted && reused && isWorkerDisconnect(err) {
-			// The idle process died before it could accept this file.
+			// 空闲子进程在确认接收前退出，可以由新进程重试本文件。
 			continue
 		}
 		if accepted && isWorkerDisconnect(err) {
@@ -254,7 +254,7 @@ func (p *workerProcess) exchange(req workerRequest, emit func(workerFrame) error
 	}
 }
 
-// RunFileWorker processes streamed requests without opening HTTP or SQLite.
+// RunFileWorker 通过标准输入和输出处理文件请求，HTTP 和 SQLite 由主进程负责。
 func RunFileWorker(input io.Reader, output io.Writer) error {
 	return serveFileWorker(input, output, handleWorkerRequest)
 }

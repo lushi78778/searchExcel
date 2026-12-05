@@ -9,7 +9,7 @@ import (
 	"github.com/lushi78778/searchExcel/src/config"
 )
 
-// Indexed paths relative to the library are marked to distinguish them from legacy paths relative to the working directory.
+// 使用 files:/ 标识资料库相对路径，旧索引仍可按工作目录解释未标记的路径。
 const libraryPathPrefix = "files:/"
 
 func storeIndexPath(path string) string {

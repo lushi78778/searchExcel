@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 //
-// xlsverify 是内部移植的对照工具，不修改搜表的正式转换路径。
+// xlsverify 对照 XLS 解析结果与参考 XLSX 的单元格显示值。
 package main
 
 import (

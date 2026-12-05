@@ -4,7 +4,7 @@
 
 ## 环境与入口
 
-服务及转换器使用纯 Go，开发需要 Go 1.26.11 或以上版本。完整测试另需 Node.js 18 或以上版本、Python 3.8 或以上版本；多平台打包脚本需要 Bash、Go 和 `zip`。普通用户运行程序包无需安装这些开发工具。
+服务和 XLS 模块使用纯 Go。构建版本以 `go.mod` 为准，当前为 Go 1.26.11。前端测试需要 Node.js 18 或以上版本，发布工具需要 Python 3.8 或以上版本，多平台打包还需要 Bash 和 `zip`。
 
 在仓库根目录执行：
 
@@ -34,37 +34,59 @@ go build -o build/searchExcel.exe ./src/cmd/server
 
 ## 目录与职责
 
-保持单一 Go 模块，按业务源码、全部测试和页面资源分开存放。[Go 模块布局文档](https://go.dev/doc/modules/layout) 提供组织建议，目录名称按本项目约定。
+项目使用单一 Go 模块。原生程序和 Docker 镜像均从 `src/cmd/server` 构建，页面由 `resources/embed.go` 内嵌。
 
 ```text
 src/
-  cmd/server/             服务入口
+  cmd/server/             服务和 Windows 文件子进程的共同入口
   cmd/xlsverify/          XLS 对照验证工具
-  app/                    服务装配、监听端口与停止流程
+  app/                    服务装配、启动恢复、端口监听和停机
   config/                 默认值、配置加载与路径规范化
-  handler/                HTTP 路由、请求与响应
-  service/                ZIP、转换调度、索引、搜索及错误分类
+  handler/                HTTP 校验、请求响应和 Excel 导出
+  service/                文件处理、资源调度、SQLite 索引和资料管理
   sse/                    任务互斥、进度广播与快照
-  xlsimport/              纯 Go XLS 解析及值工作簿输出
+  xlsimport/              XLS 解析、行显示值及独立转换输出
 test/
   unit/                   按 app、service、sse、xlsimport 分类的单元测试
   integration/            HTTP、上传、下载、配置与启动脚本集成验证
   frontend/               页面交互测试
-  release/                发布版本规则测试
+  release/                发布门禁及兼容构建工具测试
+  compat/                 独立 Windows 检查工具和历史实测记录
   testdata/               合成工作簿与预期结果
 resources/
-  embed.go                资源内嵌声明，不包含业务或测试逻辑
-  templates/              HTML
-  static/                 CSS 与 JavaScript
+  embed.go                Go 内嵌资源入口
+  templates/              网页 HTML、教程和常见问题
+  static/                 样式、浏览器兼容垫片和页面交互
 configs/
   config.example.yaml     可选配置示例
-scripts/                  原生启动、多平台打包及发布工具
-docs/                     使用边界、开发、部署和发布说明
-third_party/              转换模块来源和许可证
+scripts/                  原生启动、标准包、Windows 兼容包及发布工具
+docs/                     开发、部署、发布和兼容验证文档
+third_party/              XLS 模块许可、Win7 补丁和固定工具链配置
 .github/workflows/        自动测试与发布
 ```
 
-公开接口测试放在 `test/` 下；文件子进程协议与资源调度的包内测试位于 `src/service/`，验证未导出的进程及调度边界。合成样本统一放在 `test/`，`resources/` 不包含测试文件。服务层与转换器的测试使用临时目录或合成样本，不读取运行目录中的用户表格。`files/`、`data.db` 及其日志、`build/` 均为运行产物，不进入 Git 或发布包。
+| 维护入口 | 主要职责 |
+| --- | --- |
+| `src/service/file.go`、`archive.go` | 接收 ZIP、限制递归解压规模并创建批次 |
+| `src/service/indexer.go`、`index_plan.go`、`pipeline.go` | 识别待处理工作簿、复用未变更索引、分批写入 SQLite |
+| `src/service/searcher.go`、`contains.go` | 精确匹配、批量包含匹配、按行去重和截取结果 |
+| `src/service/batches.go`、`clear.go` | 批次统计、资料删除和中断恢复 |
+| `src/service/scheduler.go`、`file_worker.go` | 资源采样、任务并发和 Windows 文件子进程协议 |
+| `src/xlsimport/workbook.go`、`rows.go` | BIFF 解析、公式缓存和显示值，来源路径保持为 XLS 原件 |
+
+### 数据流与恢复
+
+1. 浏览器上传 ZIP。`handler` 接收文件，`service` 在主进程解压条目，核对长度与校验码后移入批次。任务状态由 `sse` 广播，页面也可轮询状态接口。
+2. 索引器读取工作簿并将行批量写入同一个 SQLite 事务。Windows 的 XLS 和 XLSX 读取共用子进程池，子进程只通过标准输入和输出传递请求、行数据和错误。
+3. 查询从 SQLite 读取已提交的索引。等值匹配走索引，达到 12 个关键词的包含匹配集中扫描工作簿索引，再取出候选行。来源路径优先按资料库根目录保存，便于迁移。下载请求会检查目标位于资料目录内。
+4. 重新整理按来源路径、大小和纳秒修改时间复用索引。大小与修改时间都保持原值的内容替换会复用旧索引。可跳过的单文件错误会记录路径及原因，并撤销该文件的部分写入。数据库错误、取消或全部输入处理失败时，事务回滚并保留旧索引。
+5. 清空资料与删除单批次先移动原件到暂存目录，再随 SQLite 事务写入提交标记。启动时按标记恢复未提交的原件或清理已提交的暂存内容。恢复遇到同名路径时保留暂存原件并报告错误。
+
+### 源码与测试分工
+
+- 公开接口及业务回归放入 `test/`。文件子进程协议和资源调度的私有边界通过 `src/service/*_test.go` 检查，Go 发布构建会排除这些文件。
+- 合成资料放在 `test/testdata/`，其余测试数据在临时目录生成。`files/`、`data.db` 及 SQLite 辅助文件是运行数据，`build/` 是编译输出。
+- 自维护代码的注释使用中文，着重说明失败处理、事务边界、兼容原因和性能取舍。Go 标识符、编译指令、格式规范中的字段名和原始许可声明保留原文。行为回归通过公开入口测试，测试专用请求与样本留在测试目录。
 
 ## 测试与检查
 
@@ -102,8 +124,6 @@ go test ./test/unit/xlsimport -run '^$' -fuzz FuzzRecordStream -fuzztime 5s
 
 Windows 7/10 共用构建仍处于兼容验证阶段，采用单独的构建脚本和临时 SDK 副本；不会修改开发者安装的 Go。方法、独立验证工具与尚未完成的实机检查见 [Windows 兼容验证](WINDOWS_COMPAT.md)。
 
-页面通过 `resources/embed.go` 内嵌到程序中，不需要构建前复制或运行时寻找资源目录。该声明与资源放在一起，遵循 Go `embed` 的路径规则。
-
 ## 可选配置
 
 日常运行使用内置默认值。示例位于 [configs/config.example.yaml](https://github.com/lushi78778/searchExcel/blob/master/configs/config.example.yaml)，不会被自动当成运行配置。
@@ -135,18 +155,17 @@ go run ./src/cmd/server -config ./configs/config.example.yaml
 | `EXTRACT_WORKERS` | 手动固定解压并发，上限 8；默认自动调度 |
 | `CONVERT_WORKERS` | 兼容转换接口的手动并发上限 8；网页导入使用 `INDEX_WORKERS` |
 | `INDEX_WORKERS` | 手动固定索引读取并发，上限 16；默认自动调度 |
+| `GOMEMLIMIT` | 显式设置 Go 运行时的内存软上限，主进程与子进程沿用该设置 |
 
 默认按 CPU 执行槽、系统可用物理内存和 CPU 忙碌程度调度。执行槽取逻辑 CPU 与 Go 当前并行度的较小值，超过两个槽时留一个槽给网页、数据库与其他应用；逻辑 CPU 不等同于物理核心。
 
-最低调度参考为 Pentium G3240、4GB RAM。双核或不超过 4 GiB 内存的环境，各阶段最多 2 个任务。4 GiB 环境的解压和索引读取从最多 2 个任务开始。自动模式为系统保留至少 512 MiB 或物理内存的 20%（取较大值），按解压 64 MiB、转换 384 MiB、索引读取 256 MiB 的每任务估算控制新增并发。内存不足时降至 1 个任务，在途文件正常完成；这些估算不是任意工作簿的硬内存上限，也不代表最低配置已完成实机验收。
+Pentium G3240、4 GB RAM 是调度参考配置。自动调度在双执行槽或不超过 4 GiB 内存的环境下为每个阶段最多分配 2 个任务。系统内存预留取 512 MiB 和总内存 20% 中较大者，每任务估算为解压 64 MiB、独立转换 384 MiB、索引 256 MiB。可用内存不足时并发降为 1，在途文件继续处理。未显式设置 `GOMEMLIMIT` 时，不超过 4 GiB 的环境对主进程和每个文件子进程分别使用 384 MiB 和 256 MiB 的 Go 内存软上限。
 
 任务阶段开始时采样，之后在任务准入处最多每 2 秒采样一次。CPU 忙碌程度低于 85% 且内存有余量时，每次增加一个并发，直到阶段上限；高 CPU 使用率可能来自当前任务本身，因此不会仅因 CPU 饱和反复降速。采样失败保守回退，不据此增开任务。手动设置上述环境变量时固定并发，优先于自动策略。调度日志记录逻辑 CPU、执行槽、物理及可用内存、CPU 忙碌程度和选定并发。数据库仍保持单事务写入，增加读取并发不保证等比例提速。
 
 端口只表示优先值：端口被占用会选择空闲端口，使用窗口实际显示的地址。
 
-主进程负责网页、SQLite 和 ZIP 解压。解压条目先写入临时目录，核对长度和 ZIP 校验码后再移动到目标位置。Windows 构建的 XLS 和 XLSX 读取共用子进程池。每个子进程一次处理一个文件，Go 并行度限制为 1，处理满 32 个请求或本轮导入完成后退出。子进程在处理期间退出时，任务记录文件名、阶段和退出状态，丢弃该文件的半成品或部分索引，并使用新的子进程继续。日志中的主进程与子进程 PID 可与系统事件核对。
-
-重新整理按来源路径、文件大小和纳秒修改时间判断是否复用索引。变化的文件在提交前复查大小和修改时间，文件索引与记录的文件信息在同一事务内提交。替换资料时若文件内容变化，大小和修改时间都保持原值，整理会复用旧索引。
+Windows 每个文件子进程一次处理一个请求，Go 并行度为 1，处理满 32 个请求或任务结束后退出。读取期间的进程中断会记录当前文件并跳过，后续文件可使用新进程。日志中的 PID 可用于核对系统事件。
 
 ## 主要接口
 
@@ -158,12 +177,21 @@ go run ./src/cmd/server -config ./configs/config.example.yaml
 | `GET /api/system/status` | 任务快照、索引统计、目录可写性 |
 | `GET /api/system/progress` | SSE 进度及重连快照 |
 | `POST /api/upload/zip` | multipart 表单，文件字段名为 `file` |
-| `POST /api/search` | JSON：`{"query":"关键词1\n关键词2"}` |
+| `POST /api/search` | 接收换行分隔关键词及匹配选项，按关键词返回命中行 |
+| `POST /api/search/export` | 使用同样的查询条件生成 Excel，合并匹配结果中的来源表头 |
 | `GET /api/download?path=...` | 下载来源文件，限制在资料目录内 |
-| `POST /api/system/rebuild` | 重新扫描资料并建立索引 |
-| `POST /api/system/clear` | 删除上传资料和索引，不可撤销 |
+| `POST /api/system/rebuild` | 启动增量整理任务 |
+| `GET /api/system/batches` | 查看顶层批次及统计 |
+| `POST /api/system/batches/delete` | 按 JSON 字段 `name` 删除指定批次及索引 |
+| `POST /api/system/clear` | 清空资料库及搜索索引 |
 
-单文件无法访问或解析时记录原因并继续；读取中途失败会撤销该文件的部分索引。没有任何文件成功时保留旧索引。数据库、写盘等系统错误和取消操作仍触发事务保护。
+搜索与 Excel 导出使用同一请求格式。
+
+```json
+{"query":"关键词1\n关键词2","contains":false,"ignore_case":false}
+```
+
+最多提交 100 个不同关键词，每个关键词最多返回 200 条命中。上传或整理正在运行时，另一项管理操作会收到 HTTP 409，当前状态可通过状态接口获取。
 
 ## 构建与打包
 

@@ -15,7 +15,7 @@ COPY . .
 
 RUN CGO_ENABLED=0 go build -ldflags="-w -s" -o /app/searchExcel ./src/cmd/server
 
-# 第二阶段：极简运行镜像，前端资源已内嵌，表格转换无需 Office 运行时。
+# 第二阶段只打包原生程序与 XLS 模块的许可材料。
 FROM ${RUNTIME_IMAGE}
 
 LABEL maintainer="lushi78778"

@@ -21,7 +21,7 @@ import (
 
 type Kind uint8
 
-// MaxFileBytes bounds the size of an input workbook.
+// MaxFileBytes 限制输入工作簿的文件大小。
 const MaxFileBytes = maxStreamBytes
 
 const (
@@ -66,7 +66,7 @@ type rawXF struct {
 	fmtUsed  bool
 }
 
-// ReadFile 读取未加密的 OLE/BIFF（BIFF5/7/8 及兼容早期 BIFF）工作簿，文件上限 64 MiB。
+// ReadFile 读取旧版 OLE/BIFF 工作簿，也识别受支持的同后缀替代格式。文件上限为 64 MiB。
 func ReadFile(ctx context.Context, path string) (book *Workbook, err error) {
 	defer func() {
 		if recover() != nil {

@@ -14,8 +14,8 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// WalkRows visits displayed rows in worksheet order, with one-based row numbers.
-// The row slice may be reused after the visitor returns.
+// WalkRows 按工作表顺序传递显示值和从 1 开始的原始行号。
+// 回调返回后行切片可能被复用，需要长期保存时请复制。
 func (b *Workbook) WalkRows(ctx context.Context, visit func(string, int, []string) error) error {
 	if len(b.Sheets) == 0 {
 		return ErrMalformed
@@ -99,8 +99,7 @@ func xlsDisplayText(text string) string {
 	return text
 }
 
-// Reuse Excelize's display semantics with a single scratch cell. No full XLSX
-// workbook is built, and no archive is written or read back.
+// 使用 Excelize 的单个临时单元格复用数值显示规则，格式化过程在内存中完成。
 type xlsNumberFormatter struct {
 	book                *Workbook
 	regular, early      *excelize.File
