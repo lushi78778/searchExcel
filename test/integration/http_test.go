@@ -142,6 +142,9 @@ func TestLocalRequestGuardBlocksCrossSiteAndDNSRebinding(t *testing.T) {
 		{"null Origin拒绝清空", http.MethodPost, "/api/system/clear", "127.0.0.1:8080", "null", "", "", "", "", http.StatusForbidden},
 		{"跨域Referer拒绝清空", http.MethodPost, "/api/system/clear", "127.0.0.1:8080", "", "http://evil.example/attack.html", "", "", "", http.StatusForbidden},
 		{"无Origin旧浏览器表单拒绝清空", http.MethodPost, "/api/system/clear", "127.0.0.1:8080", "", "", "", "application/x-www-form-urlencoded", "", http.StatusForbidden},
+		{"空Content-Type缺少自定义头拒绝清空", http.MethodPost, "/api/system/clear", "127.0.0.1:8080", "", "", "", "", "", http.StatusForbidden},
+		{"缺少自定义头拒绝上传", http.MethodPost, "/api/upload/zip", "127.0.0.1:8080", "", "", "", "multipart/form-data", "", http.StatusForbidden},
+		{"缺少自定义头拒绝搜索", http.MethodPost, "/api/search", "127.0.0.1:8080", "", "", "", "application/json", "", http.StatusForbidden},
 		{"Sec-Fetch-Site跨站拒绝", http.MethodPost, "/api/system/rebuild", "127.0.0.1:8080", "", "", "cross-site", "", "", http.StatusForbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,6 +178,48 @@ func TestLocalRequestGuardBlocksCrossSiteAndDNSRebinding(t *testing.T) {
 		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/system/status", nil))
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("未拒绝默认测试 Host：%d", rec.Code)
+		}
+	})
+	t.Run("响应包含浏览器安全头", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, newLocalRequest(http.MethodGet, "/api/system/status", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("状态接口异常：%d", rec.Code)
+		}
+		for header, want := range map[string]string{
+			"X-Content-Type-Options":  "nosniff",
+			"X-Frame-Options":         "DENY",
+			"Referrer-Policy":         "no-referrer",
+			"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+		} {
+			if got := rec.Header().Get(header); got != want {
+				t.Fatalf("安全头 %s = %q，期望 %q", header, got, want)
+			}
+		}
+	})
+	t.Run("超大JSON请求体被拒绝", func(t *testing.T) {
+		huge := `{"query":"` + strings.Repeat("a", 300<<10) + `"}`
+		req := newLocalRequest(http.MethodPost, "/api/search", strings.NewReader(huge))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("超大 JSON 请求体应被拒绝：got %d", rec.Code)
+		}
+	})
+	t.Run("隐藏目录文件禁止下载", func(t *testing.T) {
+		failedDir := filepath.Join(config.Conf.Paths.FilesPath, ".failed", "bad-batch")
+		if err := os.MkdirAll(failedDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		secretFile := filepath.Join(failedDir, "secret.xlsx")
+		if err := os.WriteFile(secretFile, []byte("secret"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, newLocalRequest(http.MethodGet, "/api/download?path="+url.QueryEscape(secretFile), nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("隐藏目录文件应禁止下载：got %d", rec.Code)
 		}
 	})
 }

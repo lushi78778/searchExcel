@@ -113,7 +113,7 @@ func (s *SearcherService) SearchWithOptions(ctx context.Context, queryText strin
 	}
 	prepare := s.db.PrepareContext
 	var candidateIDs [][]int64
-	if opts.Contains && len(queries) >= containsBatchThreshold {
+	if opts.Contains && canUseContainsDFA(queries) {
 		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
 			return nil, 0, err

@@ -5,8 +5,25 @@ import (
 	"database/sql"
 )
 
-// 少量关键词直接用 SQLite 的 INSTR，达到阈值后改用单次顺序扫描配合预计算 DFA。
-const containsBatchThreshold = 4
+// 少量关键词直接用 SQLite 的 INSTR，达到阈值且总字节受控时改用单次顺序扫描配合预计算 DFA。
+const (
+	containsBatchThreshold = 4
+	containsDFAMaxBytes    = 4096
+)
+
+func canUseContainsDFA(queries []string) bool {
+	if len(queries) < containsBatchThreshold {
+		return false
+	}
+	total := 0
+	for _, q := range queries {
+		total += len(q)
+		if total > containsDFAMaxBytes {
+			return false
+		}
+	}
+	return true
+}
 
 type keywordNode struct {
 	next     [256]int32

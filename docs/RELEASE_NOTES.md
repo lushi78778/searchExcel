@@ -1,4 +1,4 @@
-# 搜表 v2.9.0 发布说明
+# 搜表 v2.9.1 发布说明
 
 本页记录仓库版本的变化。标准发布包含 Windows、macOS 和 Linux 的 x64 与 ARM64 包，全平台预发布可附带 Win7 SP1 / Win10 x64 兼容试用包。公开附件以对应发布页面为准。
 
@@ -16,6 +16,8 @@
 6. **责任范围。** 在适用法律允许的范围内，作者及贡献者不对因使用、无法使用或依赖本软件而产生的数据丢失、业务中断、收益损失或其他直接、间接损失承担责任。本说明不排除适用法律不允许排除或限制的责任。
 
 ## 本次更新
+
+- **安全加固**：全部 `POST /api/*` 接口统一强制校验 `X-Requested-With: searchExcel`，封堵旧版浏览器无 `Sec-Fetch-Site` 或空 `Content-Type` 的跨站 POST 风险；为所有响应补充 `Content-Security-Policy`、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff` 和 `Referrer-Policy: no-referrer` 安全头；为 JSON 接口增加 256 KiB 请求体上限，为包含匹配预计算 DFA 增加 4096 字节总长度上限（超限自动回退 SQLite 扫描），下载接口统一屏蔽全部以 `.` 开头的隐藏目录，并为 HTTP 服务补充 `IdleTimeout`。
 
 - CI 与发布包标记版本和状态，附上构建元信息和程序 SHA-256，正式发布前核对版本标签、构建提交与上传附件。
 
@@ -61,7 +63,7 @@
 | `SHA256SUMS` | 核对全部 ZIP 的下载完整性 |
 | `windows-check-report.json` | 对应兼容包在 Windows Server 2022 上的自动检查报告 |
 
-其中 `<version>` 为版本标签（如 `v2.9.0`），`<channel>` 为 `stable`（正式发布）或 `prerelease`（预发布）。
+其中 `<version>` 为版本标签（如 `v2.9.1`），`<channel>` 为 `stable`（正式发布）或 `prerelease`（预发布）。
 
 使用期间保留程序窗口。页面没有打开时，将窗口中的本机地址复制到兼容浏览器。Firefox 115 ESR 已完成早期 Win7 开发构建的页面验证，当前包的旧系统浏览器表现仍待复验。
 

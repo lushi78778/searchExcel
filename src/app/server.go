@@ -85,6 +85,7 @@ func Run(ctx context.Context, configPath string) {
 	httpServer := &http.Server{
 		Handler:           engine,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpServer.Serve(listener) }()

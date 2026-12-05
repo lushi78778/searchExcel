@@ -171,7 +171,7 @@ func (h *SystemHandler) DownloadFile(c *gin.Context) {
 		return
 	}
 	topLevel, _, _ := strings.Cut(rel, string(os.PathSeparator))
-	if topLevel == service.ClearStagingDirectory || topLevel == service.BatchDeleteStagingDirectory {
+	if strings.HasPrefix(topLevel, ".") {
 		c.JSON(http.StatusNotFound, gin.H{"error": "文件暂不可下载"})
 		return
 	}

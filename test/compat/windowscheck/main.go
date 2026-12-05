@@ -112,6 +112,9 @@ func request(method, address, contentType string, body io.Reader) ([]byte, error
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	if method == http.MethodPost {
+		req.Header.Set("X-Requested-With", "searchExcel")
+	}
 	response, err := client.Do(req)
 	if err != nil {
 		return nil, err

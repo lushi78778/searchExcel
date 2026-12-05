@@ -8,7 +8,7 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
-**当前正式版本 v2.9.0** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
+**当前正式版本 v2.9.1** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
 
 ## 一般使用流程
 
@@ -34,7 +34,7 @@
 | Linux：x86_64 | `linux_amd64` | 运行 `./start.sh` |
 | Linux：ARM64 | `linux_arm64` | 运行 `./start.sh` |
 
-发布附件按平台提供 ZIP。文件名含版本号、状态和上表的平台标识，例如 `searchExcel_v2.9.0_stable_windows_amd64.zip`。正式版标记为 `stable`，RC 预发布标记为 `prerelease`。旧发布与本地开发包可能使用 `searchExcel_windows_amd64.zip` 这类短文件名。
+发布附件按平台提供 ZIP。文件名含版本号、状态和上表的平台标识，例如 `searchExcel_v2.9.1_stable_windows_amd64.zip`。正式版标记为 `stable`，RC 预发布标记为 `prerelease`。旧发布与本地开发包可能使用 `searchExcel_windows_amd64.zip` 这类短文件名。
 
 使用 `SHA256SUMS` 核对下载完整性，或在解压后的 `BUILD_INFO.json` 中查看版本、状态、平台、源代码提交和可执行文件 SHA-256。命令行执行 `searchExcel --version`（Windows 为 `searchExcel.exe --version`）也可以查看程序版本。发布包不含录入数据。
 

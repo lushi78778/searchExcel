@@ -56,8 +56,14 @@ func RegisterRoutes(r *gin.Engine, fsSvc *service.FileService, searchSvc *servic
 	}
 }
 
+const maxJSONBodyBytes int64 = 256 << 10
+
 func localRequestGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 		if !inContainer() && !isAllowedLocalHost(c.Request) {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "仅允许通过本机回环地址访问服务"})
 			return
@@ -81,10 +87,13 @@ func localRequestGuard() gin.HandlerFunc {
 					return
 				}
 			}
-			if c.Request.Method == http.MethodPost && (c.Request.URL.Path == "/api/system/clear" || c.Request.URL.Path == "/api/system/rebuild" || c.Request.URL.Path == "/api/system/batches/delete") {
-				if ct := strings.ToLower(c.ContentType()); (ct == "application/x-www-form-urlencoded" || ct == "multipart/form-data" || ct == "text/plain") && c.GetHeader("X-Requested-With") != "searchExcel" {
-					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "已拦截跨站表单请求，请在搜表页面内操作"})
+			if c.Request.Method == http.MethodPost {
+				if c.GetHeader("X-Requested-With") != "searchExcel" {
+					c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "已拦截跨站请求，请在搜表页面内操作"})
 					return
+				}
+				if c.Request.URL.Path != "/api/upload/zip" && c.Request.Body != nil {
+					c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxJSONBodyBytes)
 				}
 			}
 		}
