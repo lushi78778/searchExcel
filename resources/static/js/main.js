@@ -606,6 +606,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
   $("refreshBatchesButton").addEventListener("click", loadBatches);
+  const manageLink = $("manageLink");
+  if (manageLink) manageLink.addEventListener("click", () => { $("settingsPanel").open = true; });
   $("settingsPanel").addEventListener("toggle", () => {
     if ($("settingsPanel").open) loadBatches();
   });

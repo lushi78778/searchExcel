@@ -8,7 +8,7 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
-**当前迭代版本 v2.8.19** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
+**当前迭代版本 v2.8.20** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
 
 ## 一般使用流程
 
