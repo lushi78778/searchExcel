@@ -19,6 +19,11 @@ import (
 	"github.com/lushi78778/searchExcel/src/sse"
 )
 
+const (
+	writableOKCacheTTL   = 60 * time.Second
+	writableFailCacheTTL = 5 * time.Second
+)
+
 type SystemHandler struct {
 	fileService   *service.FileService
 	searchService *service.SearcherService
@@ -32,6 +37,7 @@ type SystemHandler struct {
 	writablePath  string
 	writableVal   bool
 	writableHint  string
+	writableAt    time.Time
 }
 
 func NewSystemHandler(fs *service.FileService, ss *service.SearcherService, broker *sse.Broker) *SystemHandler {
@@ -109,16 +115,26 @@ func (h *SystemHandler) checkWritable(running bool) (bool, string) {
 		}
 		return true, ""
 	}
+	now := time.Now()
+	if h.writablePath == filesPath && !h.writableAt.IsZero() {
+		ttl := writableFailCacheTTL
+		if h.writableVal {
+			ttl = writableOKCacheTTL
+		}
+		if now.Sub(h.writableAt) < ttl {
+			return h.writableVal, h.writableHint
+		}
+	}
 	probe, err := os.CreateTemp(filesPath, service.WriteProbePrefix)
 	if err != nil {
-		h.writablePath, h.writableVal = filesPath, false
+		h.writablePath, h.writableVal, h.writableAt = filesPath, false, now
 		h.writableHint = "资料目录不可写，请将程序移到有写入权限的目录，或检查资料目录权限"
 		return false, h.writableHint
 	}
 	name := probe.Name()
 	_ = probe.Close()
 	_ = os.Remove(name)
-	h.writablePath, h.writableVal, h.writableHint = filesPath, true, ""
+	h.writablePath, h.writableVal, h.writableHint, h.writableAt = filesPath, true, "", now
 	return true, ""
 }
 

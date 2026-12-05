@@ -101,11 +101,21 @@ func xlsDisplayText(text string) string {
 	return text
 }
 
+const xlsNumberCacheLimit = 512
+
+type xlsNumberCacheKey struct {
+	format uint16
+	bits   uint64
+}
+
 // 使用 Excelize 的单个临时单元格复用数值显示规则，格式化过程在内存中完成。
 type xlsNumberFormatter struct {
 	book                *Workbook
 	regular, early      *excelize.File
 	styles, earlyStyles map[uint16]int
+	lastStyle           int
+	hasLastStyle        bool
+	cache               map[xlsNumberCacheKey]string
 }
 
 func (f *xlsNumberFormatter) close() {
@@ -125,7 +135,24 @@ func (f *xlsNumberFormatter) display(cell Cell) (string, error) {
 		}
 		return strconv.FormatFloat(cell.Number, 'f', -1, 64), nil
 	}
-	if f.book.Date1904 && cell.Number >= 0 && cell.Number < 62 {
+	num := cell.Number
+	if num == 0 {
+		num = 0
+	}
+	cacheKey := xlsNumberCacheKey{format: cell.Format, bits: math.Float64bits(num)}
+	if cached, ok := f.cache[cacheKey]; ok {
+		return cached, nil
+	}
+	store := func(value string) string {
+		if f.cache == nil {
+			f.cache = make(map[xlsNumberCacheKey]string, 64)
+		}
+		if len(f.cache) < xlsNumberCacheLimit {
+			f.cache[cacheKey] = value
+		}
+		return value
+	}
+	if f.book.Date1904 && num >= 0 && num < 62 {
 		if f.earlyStyles == nil {
 			f.earlyStyles = make(map[uint16]int)
 		}
@@ -140,7 +167,11 @@ func (f *xlsNumberFormatter) display(cell Cell) (string, error) {
 			f.earlyStyles[cell.Format] = style
 		}
 		if style != 0 {
-			return formatEarly1904Date(f.early, cell.Number, style)
+			value, err := formatEarly1904Date(f.early, num, style)
+			if err != nil {
+				return "", err
+			}
+			return store(value), nil
 		}
 	}
 	if f.regular == nil {
@@ -155,11 +186,19 @@ func (f *xlsNumberFormatter) display(cell Cell) (string, error) {
 		style = f.book.createStyle(f.regular, cell.Format)
 		f.styles[cell.Format] = style
 	}
-	if err := f.regular.SetCellFloat(sheet, axis, cell.Number, -1, 64); err != nil {
+	if err := f.regular.SetCellFloat(sheet, axis, num, -1, 64); err != nil {
 		return "", err
 	}
-	if err := f.regular.SetCellStyle(sheet, axis, axis, style); err != nil {
+	if !f.hasLastStyle || style != f.lastStyle {
+		if err := f.regular.SetCellStyle(sheet, axis, axis, style); err != nil {
+			return "", err
+		}
+		f.lastStyle = style
+		f.hasLastStyle = true
+	}
+	value, err := f.regular.GetCellValue(sheet, axis)
+	if err != nil {
 		return "", err
 	}
-	return f.regular.GetCellValue(sheet, axis)
+	return store(value), nil
 }
