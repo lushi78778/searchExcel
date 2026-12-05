@@ -7,26 +7,38 @@ on:
 permissions:
   contents: read
 
+env:
+  BUILD_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
+
 jobs:
   build:
     name: 交叉编译 Win7 / Win10 64 位试用包
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      label: ${{ steps.identity.outputs.label }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: 网页兼容与构建工具检查
         run: |
           node --test test/frontend/*.test.cjs
           python3 -m unittest discover -s test/release -p 'test_*.py'
+      - name: 标记附件的版本和状态
+        id: identity
+        run: |
+          status=preview
+          if [[ "$BUILD_VERSION" == *-rc.* ]]; then status=prerelease; fi
+          echo "label=${BUILD_VERSION}-${status}" >> "$GITHUB_OUTPUT"
       - name: 使用官方 SDK 和固定补丁构建
         env:
           PREVIEW_OUTPUT: ${{ runner.temp }}/windows-compat
-        run: python3 scripts/windows_compat.py --output "$PREVIEW_OUTPUT"
+        run: python3 -B scripts/windows_compat.py --output "$PREVIEW_OUTPUT" --version "$BUILD_VERSION"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: windows-compat-preview
+          name: windows-compat-${{ steps.identity.outputs.label }}
           path: ${{ runner.temp }}/windows-compat/*
           if-no-files-found: error
           retention-days: 14
@@ -50,12 +62,15 @@ jobs:
         run: go test -count=1 -run 'TestImportContinuesAfterFileWorkersAreTerminated|TestUnavailableWorkerIsATaskError|TestWorkerReusesProcessAndRestartsAfterIdleExit' ./src/service
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: windows-compat-preview
+          name: windows-compat-${{ needs.build.outputs.label }}
           path: preview
       - name: 解压并验证真实交付程序
         shell: pwsh
         run: |
-          $expected = @('searchExcel_windows_amd64_win7_preview.zip', 'searchExcel_windows_check.zip')
+          $version = $env:BUILD_VERSION
+          $status = if ($version -match '-rc\.[1-9][0-9]*$') { 'prerelease' } else { 'preview' }
+          $prefix = if ($version -eq 'dev') { 'searchExcel_' } else { "searchExcel_${version}_${status}_" }
+          $expected = @("${prefix}windows_amd64_win7_preview.zip", "${prefix}windows_check.zip")
           $verified = @()
           foreach ($line in Get-Content preview/SHA256SUMS) {
             $hash, $name = $line -split '  ', 2
@@ -65,15 +80,27 @@ jobs:
             $verified += $name
           }
           if ($verified.Count -ne $expected.Count) { throw '附件校验清单不完整' }
-          Expand-Archive preview/searchExcel_windows_amd64_win7_preview.zip -DestinationPath unpacked
-          Expand-Archive preview/searchExcel_windows_check.zip -DestinationPath unpacked
+          Expand-Archive (Join-Path preview $expected[0]) -DestinationPath unpacked
+          Expand-Archive (Join-Path preview $expected[1]) -DestinationPath unpacked
           $program = (Resolve-Path unpacked/searchExcel_windows_amd64/searchExcel.exe).Path
+          $checker = (Resolve-Path unpacked/searchExcel_windows_check/searchExcel-check.exe).Path
+          $commit = git rev-parse HEAD
+          foreach ($binary in @($program, $checker)) {
+            $edition = if ($binary -eq $program) { 'win7-preview' } else { 'win7-checker' }
+            $info = Get-Content (Join-Path (Split-Path $binary) 'BUILD_INFO.json') -Raw | ConvertFrom-Json
+            if ($info.version -ne $version -or $info.status -ne $status -or $info.source_commit -ne $commit) { throw '程序包版本、状态或提交不匹配' }
+            if ($info.edition -ne $edition -or $info.target -ne 'windows/amd64') { throw '程序包类型或平台不匹配' }
+            if ($version -ne 'dev' -and $info.source_dirty -ne $false) { throw '标签构建的工作区存在修改' }
+            if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne $info.binary_sha256) { throw '程序哈希不匹配' }
+          }
+          if ((& $program --version) -ne "searchExcel $version ($status)") { throw '主程序版本标记不匹配' }
+          if ((& $checker --version) -ne "searchExcel-check $version ($status)") { throw '检查工具版本标记不匹配' }
           & unpacked/searchExcel_windows_check/searchExcel-check.exe -program $program -report windows-check-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
-          name: windows-compat-report
+          name: windows-compat-report-${{ needs.build.outputs.label }}
           path: windows-check-report.json
           if-no-files-found: warn
           retention-days: 14

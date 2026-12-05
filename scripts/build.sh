@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-for tool in go zip; do
+for tool in go zip python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "缺少命令：$tool，请安装后重试。" >&2
         exit 1
@@ -11,6 +11,9 @@ for tool in go zip; do
 done
 
 APP_NAME="searchExcel"
+PACKAGE_VERSION="${SEARCH_EXCEL_VERSION:-dev}"
+PACKAGE_STATUS="${SEARCH_EXCEL_STATUS:-development}"
+python3 -B scripts/build_info.py "$PACKAGE_VERSION" "$PACKAGE_STATUS"
 TARGETS=(windows/amd64 windows/arm64 darwin/amd64 darwin/arm64 linux/amd64 linux/arm64)
 if [ "$#" -gt 0 ]; then
     TARGETS=("$@")
@@ -29,12 +32,18 @@ for target in "${TARGETS[@]}"; do
     target_os="${target%/*}"
     target_arch="${target#*/}"
     package_name="${APP_NAME}_${target_os}_${target_arch}"
+    archive_name="$package_name"
+    if [ "$PACKAGE_VERSION" != dev ]; then
+        archive_name="${APP_NAME}_${PACKAGE_VERSION}_${PACKAGE_STATUS}_${target_os}_${target_arch}"
+    fi
     output_dir="./build/${package_name}"
     binary_name="$APP_NAME"
     [ "$target_os" != windows ] || binary_name="${APP_NAME}.exe"
     mkdir -p "$output_dir"
     echo "正在编译：$target"
-    if ! env CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" go build -trimpath -ldflags="-w -s" -o "$output_dir/$binary_name" ./src/cmd/server; then
+    if ! env CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch" go build -trimpath \
+        -ldflags="-w -s -X main.buildVersion=$PACKAGE_VERSION -X main.releaseStatus=$PACKAGE_STATUS" \
+        -o "$output_dir/$binary_name" ./src/cmd/server; then
         echo "编译失败：$target" >&2
         rm -rf "$output_dir"
         failed=$((failed + 1))
@@ -58,6 +67,8 @@ for target in "${TARGETS[@]}"; do
         cp "$source" "$license_dir/source/"
     done
     go run ./scripts/licensebundle -binary "$output_dir/$binary_name" -output "$output_dir/licenses"
+    python3 -B scripts/build_info.py "$PACKAGE_VERSION" "$PACKAGE_STATUS" --target "$target" \
+        --binary "$output_dir/$binary_name" --output "$output_dir/BUILD_INFO.json"
     if [ "$target_os" = windows ]; then
         # 与源码启动器共用 ASCII 内容；显式生成 CRLF，避免 cmd 错误拆分 UTF-8 行。
         awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' scripts/start.bat > "$output_dir/start.bat"
@@ -74,9 +85,9 @@ exec ./searchExcel
 SH
         chmod +x "$output_dir/$launcher"
     fi
-    (cd build && zip -qr "${package_name}.zip" "$package_name")
+    (cd build && zip -qr "${archive_name}.zip" "$package_name")
     rm -rf "$output_dir"
-    echo "打包完成：build/${package_name}.zip"
+    echo "打包完成：build/${archive_name}.zip"
 done
 
 if [ "$failed" -gt 0 ]; then

@@ -42,6 +42,11 @@ jobs:
         run: |
           go test -race ./...
           python3 -m unittest discover -s test/release -p 'test_*.py'
-      - name: 网页上传防重复测试
+      - name: 网页交互测试
         if: runner.os == 'Linux'
         run: node --test test/frontend/*.test.cjs
+      - name: 校验开发构建产物
+        if: runner.os == 'Linux'
+        run: |
+          bash scripts/build.sh linux/amd64
+          python3 -B scripts/release.py verify build --target linux_amd64 --commit "$(git rev-parse HEAD)"

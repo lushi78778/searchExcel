@@ -27,6 +27,8 @@ import (
 // 构建时注入仓库中已存在的合成 BIFF 样本，不携带用户工作簿。
 var fixtureBase64 string
 
+var buildVersion, releaseStatus = "dev", "preview"
+
 var client = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}}
 
 type receipt struct {
@@ -358,7 +360,12 @@ func main() {
 	}
 	program := flag.String("program", name, "待测程序路径")
 	destination := flag.String("report", "windows-check-report.json", "检查报告路径")
+	showVersion := flag.Bool("version", false, "显示检查工具版本和发布状态")
 	flag.Parse()
+	if *showVersion {
+		fmt.Printf("searchExcel-check %s (%s)\n", buildVersion, releaseStatus)
+		return
+	}
 	started := time.Now()
 	report := receipt{System: runtime.GOOS, Arch: runtime.GOARCH, Started: started.Format(time.RFC3339), Toolchain: runtime.Version()}
 	if runtime.GOOS == "windows" {

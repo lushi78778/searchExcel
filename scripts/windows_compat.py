@@ -15,6 +15,7 @@ import tempfile
 import urllib.request
 import zipfile
 
+from build_info import RC, archive_name, metadata, source_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR = ROOT / "third_party/go-win7"
@@ -173,27 +174,31 @@ def copy_runtime_materials(package):
         shutil.copyfile(source, target)
 
 
-def write_checksums(output):
+def write_checksums(output, packages=PACKAGES):
     """只记录本次构建约定的附件，拒绝混入旧版本压缩包。"""
     actual = {p.name for p in output.glob("*.zip")}
-    if actual != set(PACKAGES):
-        raise ValueError("预发布附件清单不一致：" + str(sorted(actual ^ set(PACKAGES))))
-    sums = [f"{digest(output / name)}  {name}" for name in PACKAGES]
+    if actual != set(packages):
+        raise ValueError("预发布附件清单不一致：" + str(sorted(actual ^ set(packages))))
+    sums = [f"{digest(output / name)}  {name}" for name in packages]
     (output / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
 
 
-def build(cache, output):
+def build(cache, output, version="dev"):
+    status = "prerelease" if RC.fullmatch(version) else "preview"
+    source_identity(ROOT, version, status)
+    packages = tuple(archive_name(Path(name).stem, version, status) for name in PACKAGES)
     sdk, receipt = prepare_sdk(cache)
     output.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, GOROOT=str(sdk), GOTOOLCHAIN="local", CGO_ENABLED="0", GOOS="windows", GOARCH="amd64", GOAMD64="v1", GOFLAGS="", GOWORK="off")
     env["GOCACHE"] = str(cache / "build-cache")
     go = str(sdk / "bin/go")
     host_env = {key: value for key, value in env.items() if key not in {"GOOS", "GOARCH", "GOAMD64"}}
+    flags = f"-w -s -X main.buildVersion={version} -X main.releaseStatus={status}"
     with tempfile.TemporaryDirectory(prefix="windows-package-", dir=cache) as temporary:
         package = Path(temporary) / "searchExcel_windows_amd64"
         package.mkdir()
         binary = package / "searchExcel.exe"
-        subprocess.run([go, "build", "-trimpath", "-ldflags=-w -s", "-o", str(binary), "./src/cmd/server"], cwd=ROOT, env=env, check=True)
+        subprocess.run([go, "build", "-trimpath", "-ldflags=" + flags, "-o", str(binary), "./src/cmd/server"], cwd=ROOT, env=env, check=True)
         pe_info = inspect_binary(binary)
         binary_settings = subprocess.check_output([go, "version", "-m", str(binary)], cwd=ROOT, env=env, text=True)
         if "CGO_ENABLED=0" not in binary_settings or "GOAMD64=v1" not in binary_settings:
@@ -201,27 +206,28 @@ def build(cache, output):
         copy_runtime_materials(package)
         subprocess.run([go, "run", "./scripts/licensebundle", "-go", go, "-binary", str(binary),
                         "-output", str(package / "licenses")], cwd=ROOT, env=host_env, check=True)
-        build_info = {"status": "preview", "toolchain": receipt,
-                      "target": "windows/amd64", "GOAMD64": "v1", "CGO_ENABLED": "0", "pe": pe_info,
-                      "binary_sha256": digest(binary), "binary_build_settings": binary_settings,
-                      "source_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-                      "source_dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))}
+        build_info = metadata(ROOT, version, status, "windows/amd64", "win7-preview", binary)
+        build_info.update(toolchain=receipt, GOAMD64="v1", CGO_ENABLED="0", pe=pe_info, binary_build_settings=binary_settings)
         (package / "BUILD_INFO.json").write_text(json.dumps(build_info, indent=2) + "\n", encoding="utf-8")
-        zip_tree(package, output / "searchExcel_windows_amd64_win7_preview.zip")
+        zip_tree(package, output / packages[0])
         # 验证工具单独交付，不增加正式程序包体积，不读取用户 Excel。
         checker = Path(temporary) / "searchExcel_windows_check"
         checker.mkdir()
         fixture = "".join((ROOT / "test/testdata/xls/compat.b64").read_text(encoding="utf-8").split())
-        subprocess.run([go, "build", "-trimpath", "-ldflags=-w -s -X main.fixtureBase64=" + fixture,
+        subprocess.run([go, "build", "-trimpath", "-ldflags=" + flags + " -X main.fixtureBase64=" + fixture,
                         "-o", str(checker / "searchExcel-check.exe"), "./test/compat/windowscheck"], cwd=ROOT, env=env, check=True)
-        inspect_binary(checker / "searchExcel-check.exe")
+        check_binary = checker / "searchExcel-check.exe"
+        checker_pe = inspect_binary(check_binary)
         shutil.copyfile(ROOT / "test/compat/check.bat", checker / "check.bat")
         shutil.copyfile(ROOT / "docs/WINDOWS_COMPAT.md", checker / "README.md")
         shutil.copytree(VENDOR, checker / "licenses/go-win7")
-        subprocess.run([go, "run", "./scripts/licensebundle", "-go", go, "-binary", str(checker / "searchExcel-check.exe"),
+        subprocess.run([go, "run", "./scripts/licensebundle", "-go", go, "-binary", str(check_binary),
                         "-output", str(checker / "licenses")], cwd=ROOT, env=host_env, check=True)
-        zip_tree(checker, output / "searchExcel_windows_check.zip")
-    write_checksums(output)
+        checker_info = metadata(ROOT, version, status, "windows/amd64", "win7-checker", check_binary)
+        checker_info.update(toolchain=receipt, GOAMD64="v1", CGO_ENABLED="0", pe=checker_pe)
+        (checker / "BUILD_INFO.json").write_text(json.dumps(checker_info, indent=2) + "\n", encoding="utf-8")
+        zip_tree(checker, output / packages[1])
+    write_checksums(output, packages)
     print("兼容试用包与独立验证工具已生成：" + str(output), flush=True)
 
 
@@ -229,8 +235,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, default=Path(tempfile.gettempdir()) / "searchExcel-win7-sdk")
     parser.add_argument("--output", type=Path, default=Path(tempfile.gettempdir()) / "searchExcel-win7-preview")
+    parser.add_argument("--version", default="dev", help="要构建的 Git 标签；本地试用可使用 dev")
     args = parser.parse_args()
-    build(args.cache.resolve(), args.output.resolve())
+    build(args.cache.resolve(), args.output.resolve(), args.version)
 
 
 if __name__ == "__main__":

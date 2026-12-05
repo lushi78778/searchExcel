@@ -8,7 +8,7 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
-**当前迭代版本 v2.8.21** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
+**当前迭代版本 v2.8.22** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
 
 ## 一般使用流程
 
@@ -24,17 +24,19 @@
 
 ### 下载哪个包
 
-| 系统与处理器 | 程序包 | 启动方式 |
+| 系统与处理器 | 平台标识 | 启动方式 |
 | --- | --- | --- |
-| Windows：Intel / AMD 64 位 | `searchExcel_windows_amd64.zip` | 双击 `start.bat` |
-| Windows：ARM 64 位 | `searchExcel_windows_arm64.zip` | 双击 `start.bat` |
-| Windows 7 SP1 / Windows 10：Intel / AMD 64 位兼容试用 | `searchExcel_windows_amd64_win7_preview.zip` | 解压预发布附件后双击 `start.bat` |
-| macOS：Apple 芯片 | `searchExcel_darwin_arm64.zip` | 双击 `start.command` |
-| macOS：Intel 芯片 | `searchExcel_darwin_amd64.zip` | 双击 `start.command` |
-| Linux：x86_64 | `searchExcel_linux_amd64.zip` | 运行 `./start.sh` |
-| Linux：ARM64 | `searchExcel_linux_arm64.zip` | 运行 `./start.sh` |
+| Windows：Intel / AMD 64 位 | `windows_amd64` | 双击 `start.bat` |
+| Windows：ARM 64 位 | `windows_arm64` | 双击 `start.bat` |
+| Windows 7 SP1 / Windows 10：Intel / AMD 64 位兼容试用 | `windows_amd64_win7_preview` | 解压预发布附件后双击 `start.bat` |
+| macOS：Apple 芯片 | `darwin_arm64` | 双击 `start.command` |
+| macOS：Intel 芯片 | `darwin_amd64` | 双击 `start.command` |
+| Linux：x86_64 | `linux_amd64` | 运行 `./start.sh` |
+| Linux：ARM64 | `linux_arm64` | 运行 `./start.sh` |
 
-发布附件中的 `SHA256SUMS` 可用于核对下载完整性。六个平台均提供原生包，发布包不含录入数据。
+发布附件按平台提供 ZIP。文件名含版本号、状态和上表的平台标识，例如 `searchExcel_v2.8.22_stable_windows_amd64.zip`。正式版标记为 `stable`，RC 预发布标记为 `prerelease`。旧发布与本地开发包可能使用 `searchExcel_windows_amd64.zip` 这类短文件名。
+
+使用 `SHA256SUMS` 核对下载完整性，或在解压后的 `BUILD_INFO.json` 中查看版本、状态、平台、源代码提交和可执行文件 SHA-256。命令行执行 `searchExcel --version`（Windows 为 `searchExcel.exe --version`）也可以查看程序版本。发布包不含录入数据。
 
 当前正式 Windows 包要求 **Windows 10 或以上版本**。Windows 7 SP1 64 位正在进行兼容验证，试用构建与实测边界见 [Windows 兼容验证](docs/WINDOWS_COMPAT.md)。
 

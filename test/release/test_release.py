@@ -1,9 +1,12 @@
 """发布版本门禁测试，不访问网络或上传资料。"""
 import importlib.util
 from pathlib import Path
+import sys
 import unittest
 
-spec = importlib.util.spec_from_file_location("release", Path(__file__).resolve().parents[2] / "scripts/release.py")
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+spec = importlib.util.spec_from_file_location("release", SCRIPTS / "release.py")
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 

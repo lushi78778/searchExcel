@@ -31,10 +31,10 @@
 
 ## 下载后的测试
 
-1. 完整解压 `searchExcel_windows_amd64_win7_preview.zip`，在有写入权限的目录双击 `start.bat`。
+1. 完整解压以 `windows_amd64_win7_preview.zip` 结尾的兼容包，在有写入权限的目录双击 `start.bat`。
 2. 保留程序窗口。上面的 Win7 仿真记录使用 Firefox 115 ESR。若默认浏览器太旧，请复制程序显示的地址到兼容浏览器中。Chrome 109 仍待单独验收，暂不支持 Internet Explorer。
 3. 使用合成或已备份资料验证上传、进度、搜索、原件下载和 CSV 导出。不要覆盖原来的程序与数据。
-4. 独立验证工具位于 `searchExcel_windows_check.zip`，解压后将 `searchExcel-check.exe`、`check.bat` 复制到待测程序的 `searchExcel.exe` 旁边，双击 `check.bat`。
+4. 独立验证工具位于以 `windows_check.zip` 结尾的自检包，解压后将 `searchExcel-check.exe`、`check.bat` 复制到待测程序的 `searchExcel.exe` 旁边，双击 `check.bat`。
 5. 工具只在系统临时目录生成合成 XLS、XLSX、递归 ZIP 和损坏文件，启动独立的待测进程。完成后生成 `windows-check-report.json`，不读取、导入或修改原有资料库。
 
 自动验证覆盖中文临时目录与空闲端口、页面资源、递归 ZIP 与 BIFF XLS 直接索引、异常文件跳过、搜索与原件下载、异常退出后的恢复、增量整理，以及清空合成资料。自动打开浏览器、页面交互、导出和 Ctrl+C 退出由人工复验。
@@ -51,13 +51,15 @@
 python3 scripts/windows_compat.py --output /tmp/searchExcel-win7-preview
 ```
 
+在目标标签的干净检出上加 `--version vX.Y.Z` 生成 `preview` 附件，加 `--version vX.Y.Z-rc.N` 生成 `prerelease` 附件。ZIP 名称包含版本和状态。
+
 脚本将 SDK 和缓存保存在系统临时目录，默认不创建仓库根目录的 `build/`、`files/` 或 `data.db`。首次构建会下载官方 SDK 和项目 Go 依赖。
 
 - 当前构建使用官方 Go 1.26.11 SDK，SDK 与两份上游补丁的哈希固定在 `third_party/go-win7/toolchain.json`。上方 Win7 虚拟机记录及已发布的 `v2.8.0-rc.1` 使用 Go 1.24.13。
 - 只修改 SDK 副本中的 Windows 运行时与标准库源码，官方编译器及链接器不替换为第三方二进制。
 - 基础补丁处理随机数接口、长路径初始化与旧控制台；附加补丁为缺少部分更新的系统提供系统目录 DLL 加载和网络接口回退。
 - 构建固定 `GOTOOLCHAIN=local`、`CGO_ENABLED=0`、`GOAMD64=v1`，避免自动切回普通工具链或要求较新的 CPU 指令集。
-- 包内 `BUILD_INFO.json` 记录 SDK、补丁来源、源码提交、工作区是否存在改动和程序 SHA-256。
+- 主程序和自检包的 `BUILD_INFO.json` 均记录版本、状态、平台、类型、SDK、补丁来源、源码提交、工作区状态和程序 SHA-256。可以用 `--version` 查看两个程序的版本和状态。
 - 升级工具链后需在目标系统重新验收启动器、表格导入、清空与 Ctrl+C 退出，并记录实际系统补丁。
 
 普通 `scripts/build.sh` 和正式自动发布流程暂不切换。交叉编译成功只能说明产生了目标程序，不能代替 Win7 / Win10 实测。

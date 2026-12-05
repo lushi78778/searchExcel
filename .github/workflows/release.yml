@@ -64,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ needs.version.outputs.tag }}
+          ref: refs/tags/${{ needs.version.outputs.tag }}
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
@@ -75,9 +75,12 @@ jobs:
         run: |
           go test ./...
           go vet ./...
-      - name: 竞态检测
+      - name: 竞态检测、网页与发布测试
         if: runner.os == 'Linux'
-        run: go test -race ./...
+        run: |
+          go test -race ./...
+          node --test test/frontend/*.test.cjs
+          python3 -B -m unittest discover -s test/release -p 'test_*.py'
 
   build:
     name: 构建 (${{ matrix.target }})
@@ -92,7 +95,8 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ needs.version.outputs.tag }}
+          ref: refs/tags/${{ needs.version.outputs.tag }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
@@ -100,12 +104,15 @@ jobs:
       - name: 编译并打包目标版本
         env:
           TARGET: ${{ matrix.target }}
+          SEARCH_EXCEL_VERSION: ${{ needs.version.outputs.tag }}
+          SEARCH_EXCEL_STATUS: stable
         run: bash scripts/build.sh "$TARGET"
       - name: 生成附件名称
         id: artifact
         env:
           TARGET: ${{ matrix.target }}
-        run: echo "name=package-${TARGET//\//-}" >> "$GITHUB_OUTPUT"
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: echo "name=package-${RELEASE_TAG}-stable-${TARGET//\//-}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ steps.artifact.outputs.name }}
@@ -137,7 +144,8 @@ jobs:
           path: dist
       - name: 校验附件并生成版本说明
         run: |
-          python3 scripts/release.py verify dist
+          release_commit=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")
+          python3 scripts/release.py verify dist --version "$RELEASE_TAG" --status stable --commit "$release_commit"
           python3 scripts/release.py notes "$RELEASE_TAG" --previous "$PREVIOUS_TAG" --output release-notes.md
       - name: 上传全部附件后公开版本
         shell: bash
@@ -152,13 +160,20 @@ jobs:
             gh release create "$RELEASE_TAG" --verify-tag --draft --title "搜表 $RELEASE_TAG" --notes-file release-notes.md
           fi
           gh release upload "$RELEASE_TAG" dist/*.zip dist/SHA256SUMS --clobber
-          gh release view "$RELEASE_TAG" --json assets > release-assets.json
+          release_id=$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" > release-assets.json
           python3 - <<'PY'
+          import hashlib
           import json
+          import os
           from pathlib import Path
-          expected = {p.name for p in Path('dist').iterdir() if p.is_file()}
-          actual = {a['name'] for a in json.load(open('release-assets.json'))['assets']}
+          release = json.loads(Path('release-assets.json').read_text())
+          if release['tag_name'] != os.environ['RELEASE_TAG'] or not release['draft'] or release['prerelease']:
+              raise SystemExit('发布草稿的标签或状态不匹配')
+          expected = {p.name: (p.stat().st_size, 'sha256:' + hashlib.sha256(p.read_bytes()).hexdigest())
+                      for p in Path('dist').iterdir() if p.is_file()}
+          actual = {a['name']: (a['size'], a['digest']) for a in release['assets'] if a['state'] == 'uploaded'}
           if expected != actual:
-              raise SystemExit(f'发布附件不完整：{expected ^ actual}')
+              raise SystemExit('发布附件名称、大小或 SHA-256 不匹配')
           PY
           gh release edit "$RELEASE_TAG" --notes-file release-notes.md --draft=false --latest
