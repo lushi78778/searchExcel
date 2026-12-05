@@ -1,4 +1,4 @@
-# 搜表 v2.8.22 发布说明
+# 搜表 v2.8.23 发布说明
 
 本页记录仓库版本的变化。标准发布包含 Windows、macOS 和 Linux 的 x64 与 ARM64 包，全平台预发布可附带 Win7 SP1 / Win10 x64 兼容试用包。公开附件以对应发布页面为准。
 
@@ -21,7 +21,7 @@
 
 - 补充移植文件的 SPDX 标识与上游来源，程序包按实际链接模块收集许可、NOTICE 和组件清单。
 
-- 重新设计搜表网页，调整导入、检索、结果和资料管理的布局，适配窄屏及旧版 Chromium。
+- 保持经典的 v2.7.0 页面布局与配色，同时保留搜索选项、结果分页、Excel 导出、批次管理及旧版浏览器兼容能力。
 
 - 整理使用、开发、部署及发布说明，补齐项目结构与调用流程，并统一自维护代码中的中文注释。
 
@@ -48,16 +48,18 @@
 
 | 附件 | 用途 |
 | --- | --- |
-| `searchExcel_windows_amd64.zip` | Windows 10 或以上，Intel / AMD x64，双击 `start.bat` |
-| `searchExcel_windows_arm64.zip` | Windows 10 或以上，ARM64，双击 `start.bat` |
-| `searchExcel_darwin_arm64.zip` | macOS 12 或以上，Apple 芯片，双击 `start.command` |
-| `searchExcel_darwin_amd64.zip` | macOS 12 或以上，Intel 芯片，双击 `start.command` |
-| `searchExcel_linux_amd64.zip` | Linux x64，运行 `./start.sh` |
-| `searchExcel_linux_arm64.zip` | Linux ARM64，运行 `./start.sh` |
-| `searchExcel_windows_amd64_win7_preview.zip` | Win7 SP1 / Win10 x64 兼容试用，双击 `start.bat` |
-| `searchExcel_windows_check.zip` | 可选独立检查工具，按随包说明使用 |
+| `searchExcel_<version>_<channel>_windows_amd64.zip` | Windows 10 或以上，Intel / AMD x64，双击 `start.bat` |
+| `searchExcel_<version>_<channel>_windows_arm64.zip` | Windows 10 或以上，ARM64，双击 `start.bat` |
+| `searchExcel_<version>_<channel>_darwin_arm64.zip` | macOS 12 或以上，Apple 芯片，双击 `start.command` |
+| `searchExcel_<version>_<channel>_darwin_amd64.zip` | macOS 12 或以上，Intel 芯片，双击 `start.command` |
+| `searchExcel_<version>_<channel>_linux_amd64.zip` | Linux x64，运行 `./start.sh` |
+| `searchExcel_<version>_<channel>_linux_arm64.zip` | Linux ARM64，运行 `./start.sh` |
+| `searchExcel_<version>_<channel>_windows_amd64_win7_preview.zip` | Win7 SP1 / Win10 x64 兼容试用，双击 `start.bat` |
+| `searchExcel_<version>_<channel>_windows_check.zip` | 可选独立检查工具，按随包说明使用 |
 | `SHA256SUMS` | 核对全部 ZIP 的下载完整性 |
 | `windows-check-report.json` | 对应兼容包在 Windows Server 2022 上的自动检查报告 |
+
+其中 `<version>` 为版本标签（如 `v2.8.23`），`<channel>` 为 `stable`（正式发布）或 `prerelease`（预发布）。
 
 使用期间保留程序窗口。页面没有打开时，将窗口中的本机地址复制到兼容浏览器。Firefox 115 ESR 已完成早期 Win7 开发构建的页面验证，当前包的旧系统浏览器表现仍待复验。
 

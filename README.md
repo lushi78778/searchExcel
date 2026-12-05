@@ -107,6 +107,7 @@
 | [发布指南](docs/RELEASING.md) | GitHub Actions、版本门禁、手动补丁发布 |
 | [Windows 兼容验证](docs/WINDOWS_COMPAT.md) | Win7 / Win10 共用试用构建、独立检查与实测边界 |
 | [XLS 模块说明](docs/xlsimport.md) | 直接读取、显示值、合成样本及转换对照 |
+| [第三方许可与代码来源](docs/THIRD_PARTY.md) | 移植代码约定、组件许可归档及发行包清单 |
 | [发布说明](docs/RELEASE_NOTES.md) | 当前版本的更新记录和验证范围 |
 
 ## 开源与审查

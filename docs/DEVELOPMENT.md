@@ -202,6 +202,6 @@ Windows 每个文件子进程一次处理一个请求，Go 并行度为 1，处�
 
 输出位于 `build/`。脚本会清理该目录，只应存放编译产物。`make clean` 也只删除 `build/`。
 
-程序包包含可执行文件、启动脚本、README、`docs/` 和 `licenses/xlsimport/`。转换模块提供参与构建的 Go 源码和许可；单元测试、合成样本、配置、用户资料和数据库不打入包内。
+程序包包含可执行文件、启动脚本、README、`BUILD_INFO.json`、`docs/` 以及 `licenses/`（含 `go/`、`dependencies/`、`THIRD_PARTY.json` 与 `xlsimport/`）。XLS 模块提供参与构建的 Go 源码和许可；单元测试、合成样本、配置、用户资料和数据库不打入包内。
 
 更多规则见 [发布指南](RELEASING.md)。

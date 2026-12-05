@@ -16,7 +16,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -ldflags="-w -s" -o /app/searchExcel ./src/cmd/server
 RUN go run ./scripts/licensebundle -binary /app/searchExcel -output /app/licenses
 
-# 第二阶段只打包原生程序与 XLS 模块的许可材料。
+# 第二阶段只打包原生程序、第三方许可清单与 XLS 模块源码。
 FROM ${RUNTIME_IMAGE}
 
 LABEL maintainer="lushi78778"

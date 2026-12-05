@@ -52,7 +52,7 @@ GOPROXY=https://proxy.golang.org,direct \
 docker compose up -d --build --wait
 ```
 
-这些版本是当前仓库中的构建默认值，不表示外部镜像源始终可用。运行镜像只携带 Go 程序与许可源码，不安装 LibreOffice、Office、字体组件或 C/C++ 转换工具。
+这些版本是当前仓库中的构建默认值，不表示外部镜像源始终可用。运行镜像只携带 Go 程序、第三方许可清单与 `xlsimport` 源码，不安装 LibreOffice、Office、字体组件或 C/C++ 转换工具。
 
 Compose 默认按容器与主机资源自动调度。网页上传和重新整理使用解压与索引并发设置。
 
