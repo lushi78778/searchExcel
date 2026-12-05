@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -112,8 +113,14 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 	// 原始表头和出现序号共同标识数据列，显示名称在出表时分配。
 	colIndex := map[columnKey]int{}
 	var columns []columnKey
+	var lastHeader []string
+	var lastWidth int
+	var lastCols []int
 	rowColumns := func(doc service.SearchResult) []int {
 		width := max(len(doc.Header), len(doc.DataRow))
+		if lastCols != nil && width == lastWidth && slices.Equal(doc.Header, lastHeader) {
+			return lastCols
+		}
 		indices := make([]int, width)
 		used := map[string]int{}
 		for i := 0; i < width; i++ {
@@ -134,6 +141,9 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 			}
 			indices[i] = index
 		}
+		lastHeader = doc.Header
+		lastWidth = width
+		lastCols = indices
 		return indices
 	}
 

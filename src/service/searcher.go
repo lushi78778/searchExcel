@@ -143,6 +143,18 @@ func (s *SearcherService) SearchWithOptions(ctx context.Context, queryText strin
 	var totalHits uint64
 	canonicalPaths := map[string]string{}
 
+	type contentDedupKey struct {
+		filePath  string
+		sheetName string
+		dataJSON  string
+	}
+	type rowDedupKey struct {
+		filePath  string
+		sheetName string
+		rowNumber int
+		dataJSON  string
+	}
+
 	for i, identityCode := range queries {
 		cellQuery := identityCode
 		if candidateIDs != nil {
@@ -155,8 +167,8 @@ func (s *SearcherService) SearchWithOptions(ctx context.Context, queryText strin
 		}
 
 		var currentQueryResults []SearchResult
-		seenRows := make(map[string]bool)
-		seenContent := make(map[string]bool)
+		seenRows := make(map[rowDedupKey]struct{})
+		seenContent := make(map[contentDedupKey]struct{})
 
 		for rows.Next() {
 			var filePath, sheetName, headerJSON, dataRowJSON string
@@ -180,21 +192,23 @@ func (s *SearcherService) SearchWithOptions(ctx context.Context, queryText strin
 				canonicalPaths[filePath] = canonical
 			}
 			filePath = canonical
-			contentJSON, _ := json.Marshal([]any{filePath, sheetName, dataRow})
-			contentKey := string(contentJSON)
+			dedupData := dataRowJSON
+			if len(dataRow) == 0 {
+				dedupData = "[]"
+			}
+			contentKey := contentDedupKey{filePath: filePath, sheetName: sheetName, dataJSON: dedupData}
 			if rowNumber > 0 {
-				rowJSON, _ := json.Marshal([]any{filePath, sheetName, rowNumber, dataRow})
-				rowKey := string(rowJSON)
-				if seenRows[rowKey] {
+				rowKey := rowDedupKey{filePath: filePath, sheetName: sheetName, rowNumber: rowNumber, dataJSON: dedupData}
+				if _, dup := seenRows[rowKey]; dup {
 					continue
 				}
-				seenRows[rowKey] = true
-				seenContent[contentKey] = true
+				seenRows[rowKey] = struct{}{}
+				seenContent[contentKey] = struct{}{}
 			} else {
-				if seenContent[contentKey] {
+				if _, dup := seenContent[contentKey]; dup {
 					continue
 				}
-				seenContent[contentKey] = true
+				seenContent[contentKey] = struct{}{}
 			}
 			currentQueryResults = append(currentQueryResults, SearchResult{
 				FilePath:  filePath,
