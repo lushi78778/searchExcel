@@ -46,6 +46,7 @@ func RegisterRoutes(r *gin.Engine, fsSvc *service.FileService, searchSvc *servic
 		api.GET("/system/status", systemH.Status)
 		api.POST("/upload/zip", uploadH.UploadZipFile)
 		api.POST("/search", searchH.Search)
+		api.POST("/search/export", searchH.ExportXLSX)
 		api.POST("/system/rebuild", systemH.RebuildIndex)
 		api.POST("/system/clear", systemH.ClearAllData)
 		api.GET("/download", systemH.DownloadFile)

@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -199,5 +200,78 @@ func TestSearchKeywordLimitIgnoresBlankAndTrailingLines(t *testing.T) {
 	engine.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("101 个关键词应拒绝：%d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSearchExportXLSXExpandsColumnsAndPreservesRowNumbers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	root := t.TempDir()
+	old := config.Conf.Paths.FilesPath
+	config.Conf.Paths.FilesPath = root
+	t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+
+	writeBook := func(name string, rows [][]string) {
+		t.Helper()
+		f := excelize.NewFile()
+		defer f.Close()
+		for i, row := range rows {
+			axis, _ := excelize.CoordinatesToCellName(1, i+1)
+			if err := f.SetSheetRow("Sheet1", axis, &row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := os.Create(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Write(out); err != nil {
+			out.Close()
+			t.Fatal(err)
+		}
+		_ = out.Close()
+	}
+	writeBook("表1.xlsx", [][]string{
+		{"姓名", "部门", "备注", "备注"},
+		{"张三", "销售部", "主表", "A1"},
+	})
+	writeBook("表2.xlsx", [][]string{
+		{"姓名", "电话"},
+		{"张三", "13800001111"},
+	})
+
+	ss := testSearcher(t)
+	broker := sse.NewBroker()
+	indexer := service.NewIndexerService(ss, broker)
+	if err := indexer.IndexDirectory(root, false); err != nil {
+		t.Fatal(err)
+	}
+	engine := gin.New()
+	handler.RegisterRoutes(engine, service.NewFileService(indexer, broker), ss, broker)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/search/export", strings.NewReader(`{"query":"张三"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("导出 XLSX 失败：%d %s", rec.Code, rec.Body.String())
+	}
+	exported, err := excelize.OpenReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("导出的不是有效 XLSX：%v", err)
+	}
+	defer exported.Close()
+	rows, err := exported.GetRows("搜索结果")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("预期 1 行表头 + 2 行数据，实际 %d 行：%v", len(rows), rows)
+	}
+	// 表头应展开合并两张表的列名并区分重复列名“备注 (2)”。
+	header := strings.Join(rows[0], "|")
+	for _, want := range []string{"关键词", "文件路径", "工作表", "行号", "姓名", "部门", "备注", "备注 (2)", "电话"} {
+		if !strings.Contains(header, want) {
+			t.Fatalf("导出表头缺少 %q：%s", want, header)
+		}
 	}
 }

@@ -12,6 +12,7 @@ document.addEventListener("DOMContentLoaded", () => {
     resultGroups = [],
     resultPage = 1,
     resultPageCount = 1,
+    lastSearchQuery = "",
     lastSearchOptions = { contains: false, ignoreCase: false },
     queryToken = 0;
   let serverWritable = true,
@@ -426,6 +427,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }),
       });
       if (token !== queryToken) return;
+      lastSearchQuery = queries.join("\n");
       lastSearchOptions = { contains, ignoreCase };
       resultGroups = queries.map((query) => ({
         query,
@@ -437,6 +439,7 @@ document.addEventListener("DOMContentLoaded", () => {
       resultPageCount = Math.ceil((matched + missed) / resultsPerPage);
       renderResultPage();
       $("exportButton").hidden = matched === 0;
+      $("exportXlsxButton").hidden = matched === 0;
       status(
         "searchStatus",
         "共 " +
@@ -500,8 +503,10 @@ document.addEventListener("DOMContentLoaded", () => {
       status("managementStatus", data.message, "success");
       $("resultsContainer").replaceChildren();
       $("exportButton").hidden = true;
+      $("exportXlsxButton").hidden = true;
       $("resultPager").hidden = true;
       resultGroups = [];
+      lastSearchQuery = "";
       resultPage = resultPageCount = 1;
       status("searchStatus", "");
       await refresh();
@@ -550,6 +555,58 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       button.disabled = false;
       button.textContent = "导出结果 CSV";
+    }
+  });
+  $("exportXlsxButton").addEventListener("click", async () => {
+    const button = $("exportXlsxButton");
+    if (button.disabled || !lastSearchQuery) return;
+    button.disabled = true;
+    button.textContent = "正在生成 Excel…";
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 5 * 60 * 1000);
+    try {
+      const response = await fetch("/api/search/export", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "searchExcel",
+        },
+        body: JSON.stringify({
+          query: lastSearchQuery,
+          contains: lastSearchOptions.contains,
+          ignore_case: lastSearchOptions.ignoreCase,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        let msg = "导出 Excel 失败，请稍后重试";
+        try {
+          const data = await response.json();
+          if (data && data.error) msg = data.error;
+        } catch (err) {}
+        throw new Error(msg);
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob),
+        a = document.createElement("a");
+      a.href = url;
+      a.download = "搜表结果-" + new Date().toLocaleDateString("sv-SE") + ".xlsx";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      status(
+        "searchStatus",
+        timedOut ? "导出等待超时，请缩小查询范围后重试" : (err && err.message) || "无法导出 Excel，请稍后重试",
+        "error",
+      );
+    } finally {
+      clearTimeout(timer);
+      button.disabled = false;
+      button.textContent = "导出 Excel (.xlsx)";
     }
   });
   // 实时推送负责即时反馈，定时状态查询负责断线补偿。

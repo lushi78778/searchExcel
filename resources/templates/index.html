@@ -126,9 +126,14 @@
       <section class="card results-card" aria-labelledby="resultsTitle">
         <div class="section-head">
           <h2 id="resultsTitle">搜索结果</h2>
-          <button id="exportButton" class="secondary small" hidden>
-            导出结果 CSV
-          </button>
+          <div class="export-actions">
+            <button id="exportXlsxButton" class="secondary small" type="button" hidden>
+              导出 Excel (.xlsx)
+            </button>
+            <button id="exportButton" class="secondary small" type="button" hidden>
+              导出结果 CSV
+            </button>
+          </div>
         </div>
         <nav id="resultPager" class="result-pager" aria-label="搜索结果分页" hidden>
           <button id="resultPrevious" class="secondary small" type="button">上一页</button>

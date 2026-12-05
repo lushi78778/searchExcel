@@ -347,6 +347,12 @@ textarea::placeholder {
 .search-actions .muted {
   font-size: 11px;
 }
+.export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
 kbd {
   font: 10px monospace;
 }
