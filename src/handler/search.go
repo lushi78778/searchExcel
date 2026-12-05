@@ -105,38 +105,41 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 		}
 	}
 
-	colIndex := map[string]int{}
-	var dynamicHeaders []string
-	rowColumnNames := func(doc service.SearchResult) []string {
+	type columnKey struct {
+		header     string
+		occurrence int // 无表头时使用原始列号
+	}
+	colIndex := map[columnKey]int{}
+	var columns []columnKey
+	rowColumns := func(doc service.SearchResult) []int {
 		width := max(len(doc.Header), len(doc.DataRow))
-		names := make([]string, width)
+		indices := make([]int, width)
 		used := map[string]int{}
 		for i := 0; i < width; i++ {
 			base := ""
 			if i < len(doc.Header) {
 				base = strings.TrimSpace(doc.Header[i])
 			}
-			if base == "" {
-				base = fmt.Sprintf("第 %d 列", i+1)
+			key := columnKey{header: base, occurrence: i + 1}
+			if base != "" {
+				used[base]++
+				key.occurrence = used[base]
 			}
-			used[base]++
-			name := base
-			if used[base] > 1 {
-				name = fmt.Sprintf("%s (%d)", base, used[base])
+			index, exists := colIndex[key]
+			if !exists {
+				index = len(columns)
+				colIndex[key] = index
+				columns = append(columns, key)
 			}
-			names[i] = name
-			if _, exists := colIndex[name]; !exists {
-				colIndex[name] = len(dynamicHeaders)
-				dynamicHeaders = append(dynamicHeaders, name)
-			}
+			indices[i] = index
 		}
-		return names
+		return indices
 	}
 
 	type exportRow struct {
 		query string
 		doc   service.SearchResult
-		cols  []string
+		cols  []int
 	}
 	var allRows []exportRow
 	for _, q := range queryOrder {
@@ -144,7 +147,7 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 			allRows = append(allRows, exportRow{
 				query: q,
 				doc:   doc,
-				cols:  rowColumnNames(doc),
+				cols:  rowColumns(doc),
 			})
 		}
 	}
@@ -159,9 +162,33 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 		return
 	}
 
-	headerRow := make([]any, 0, 4+len(dynamicHeaders))
-	headerRow = append(headerRow, "关键词", "文件路径", "工作表", "行号")
-	for _, name := range dynamicHeaders {
+	metadataHeaders := []string{"关键词", "文件路径", "工作表", "行号"}
+	headerRow := make([]any, 0, len(metadataHeaders)+len(columns))
+	occupied := map[string]bool{}
+	for _, heading := range metadataHeaders {
+		occupied[heading] = true
+		headerRow = append(headerRow, heading)
+	}
+	original := map[string]bool{}
+	for _, col := range columns {
+		if col.header != "" {
+			original[col.header] = true
+		}
+	}
+	for _, col := range columns {
+		base, number := col.header, col.occurrence
+		if base == "" {
+			base, number = fmt.Sprintf("第 %d 列", number), 1
+		}
+		name := base
+		if number > 1 {
+			name = fmt.Sprintf("%s (%d)", base, number)
+		}
+		for occupied[name] || (original[name] && !(name == col.header && col.occurrence == 1)) {
+			number++
+			name = fmt.Sprintf("%s (%d)", base, number)
+		}
+		occupied[name] = true
 		headerRow = append(headerRow, name)
 	}
 	if err := sw.SetRow("A1", headerRow); err != nil {
@@ -170,7 +197,7 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 	}
 
 	for idx, entry := range allRows {
-		values := make([]any, 4+len(dynamicHeaders))
+		values := make([]any, len(headerRow))
 		values[0] = entry.query
 		values[1] = entry.doc.FilePath
 		values[2] = entry.doc.SheetName
@@ -179,10 +206,8 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 		} else {
 			values[3] = ""
 		}
-		for i, colName := range entry.cols {
-			if i < len(entry.doc.DataRow) {
-				values[4+colIndex[colName]] = entry.doc.DataRow[i]
-			}
+		for i, value := range entry.doc.DataRow {
+			values[len(metadataHeaders)+entry.cols[i]] = value
 		}
 		axis, _ := excelize.CoordinatesToCellName(1, idx+2)
 		if err := sw.SetRow(axis, values); err != nil {

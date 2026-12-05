@@ -231,8 +231,8 @@ func TestSearchExportXLSXExpandsColumnsAndPreservesRowNumbers(t *testing.T) {
 		_ = out.Close()
 	}
 	writeBook("表1.xlsx", [][]string{
-		{"姓名", "部门", "备注", "备注"},
-		{"张三", "销售部", "主表", "A1"},
+		{"姓名", "部门", "备注", "备注", "备注 (2)", "", "第 6 列"},
+		{"张三", "销售部", "主表", "A1", "原表后缀", "无名列", "原表占位名"},
 	})
 	writeBook("表2.xlsx", [][]string{
 		{"姓名", "电话"},
@@ -267,11 +267,22 @@ func TestSearchExportXLSXExpandsColumnsAndPreservesRowNumbers(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("预期 1 行表头 + 2 行数据，实际 %d 行：%v", len(rows), rows)
 	}
-	// 表头应展开合并两张表的列名并区分重复列名“备注 (2)”。
-	header := strings.Join(rows[0], "|")
-	for _, want := range []string{"关键词", "文件路径", "工作表", "行号", "姓名", "部门", "备注", "备注 (2)", "电话"} {
-		if !strings.Contains(header, want) {
-			t.Fatalf("导出表头缺少 %q：%s", want, header)
+	columns := make(map[string]int, len(rows[0]))
+	for i, heading := range rows[0] {
+		if _, exists := columns[heading]; exists {
+			t.Fatalf("导出表头重复：%q", heading)
 		}
+		columns[heading] = i
+	}
+	for name, want := range map[string]string{
+		"备注": "主表", "备注 (3)": "A1", "备注 (2)": "原表后缀",
+		"第 6 列 (2)": "无名列", "第 6 列": "原表占位名", "行号": "2",
+	} {
+		if i, exists := columns[name]; !exists || i >= len(rows[1]) || rows[1][i] != want {
+			t.Fatalf("导出列 %q 缺少 %q：表头 %v，数据 %v", name, want, rows[0], rows[1])
+		}
+	}
+	if i, exists := columns["电话"]; !exists || i >= len(rows[2]) || rows[2][i] != "13800001111" {
+		t.Fatalf("第二个来源的电话列对齐错误：%v", rows[2])
 	}
 }
