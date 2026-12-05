@@ -16,6 +16,8 @@ import (
 
 var ErrTooManyQueries = errors.New("一次最多搜索 100 个不同关键词，请分批查询")
 
+const searchResultLimit = 200
+
 type SearchOptions struct {
 	IgnoreCase bool
 	Contains   bool
@@ -109,13 +111,29 @@ func (s *SearcherService) SearchWithOptions(ctx context.Context, queryText strin
 		// 同一行的多个单元格可能命中同一个关键词，先折叠成一条行身份。
 		matchRows = "SELECT DISTINCT k.row_id FROM cell_keys k WHERE " + cellCond
 	}
+	prepare := s.db.PrepareContext
+	var candidateIDs [][]int64
+	if opts.Contains && len(queries) >= containsBatchThreshold {
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return nil, 0, err
+		}
+		defer tx.Rollback()
+		candidateIDs, err = findContainsRows(ctx, tx, queries, opts.IgnoreCase)
+		if err != nil {
+			return nil, 0, err
+		}
+		// 在同一个读事务中取行，避免索引更新后行 ID 指向新数据。
+		prepare = tx.PrepareContext
+		matchRows = "SELECT value AS row_id FROM json_each(?)"
+	}
 	querySQL := `SELECT file_path,sheet_name,row_number,header_row_json,data_row_json FROM (
 	 SELECT s.file_path,s.sheet_name,r.row_number,s.header_json AS header_row_json,r.data_json AS data_row_json FROM (` + matchRows + `) k
 	 JOIN excel_rows r ON r.id=k.row_id JOIN excel_sheets s ON s.id=r.sheet_id
  UNION ALL
  SELECT DISTINCT file_path,sheet_name,0 AS row_number,header_row_json,data_row_json FROM records WHERE ` + legacyCond + `
-	 ) ORDER BY file_path,sheet_name,CASE WHEN row_number=0 THEN 1 ELSE 0 END,row_number LIMIT 200`
-	stmt, err := s.db.PrepareContext(ctx, querySQL)
+	 ) ORDER BY file_path,sheet_name,CASE WHEN row_number=0 THEN 1 ELSE 0 END,row_number LIMIT ?`
+	stmt, err := prepare(ctx, querySQL)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -125,8 +143,13 @@ func (s *SearcherService) SearchWithOptions(ctx context.Context, queryText strin
 	var totalHits uint64
 	canonicalPaths := map[string]string{}
 
-	for _, identityCode := range queries {
-		rows, err := stmt.QueryContext(ctx, identityCode, identityCode)
+	for i, identityCode := range queries {
+		cellQuery := identityCode
+		if candidateIDs != nil {
+			encoded, _ := json.Marshal(candidateIDs[i])
+			cellQuery = string(encoded)
+		}
+		rows, err := stmt.QueryContext(ctx, cellQuery, identityCode, searchResultLimit)
 		if err != nil {
 			return nil, 0, err
 		}

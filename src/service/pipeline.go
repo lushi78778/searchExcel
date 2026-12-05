@@ -15,12 +15,15 @@ func initializeSchema(db *sql.DB) error {
 	_, err := db.Exec(`
  CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, identity_code TEXT NOT NULL, file_path TEXT, sheet_name TEXT, header_row_json TEXT, data_row_json TEXT);
  CREATE INDEX IF NOT EXISTS idx_identity_code ON records(identity_code);
+ CREATE INDEX IF NOT EXISTS idx_records_identity_lower ON records(LOWER(identity_code));
  CREATE INDEX IF NOT EXISTS idx_records_file_path ON records(file_path);
  CREATE TABLE IF NOT EXISTS excel_sheets(id INTEGER PRIMARY KEY,file_path TEXT NOT NULL,sheet_name TEXT NOT NULL,header_json TEXT NOT NULL,UNIQUE(file_path,sheet_name));
  CREATE TABLE IF NOT EXISTS excel_rows(id INTEGER PRIMARY KEY,sheet_id INTEGER NOT NULL,row_number INTEGER NOT NULL,data_json TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS idx_excel_rows_sheet ON excel_rows(sheet_id);
+ CREATE INDEX IF NOT EXISTS idx_excel_rows_sheet_number ON excel_rows(sheet_id,row_number);
+ DROP INDEX IF EXISTS idx_excel_rows_sheet;
  CREATE TABLE IF NOT EXISTS cell_keys(value TEXT NOT NULL,row_id INTEGER NOT NULL,PRIMARY KEY(value,row_id)) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS idx_cell_keys_row ON cell_keys(row_id);
+ CREATE INDEX IF NOT EXISTS idx_cell_keys_lower ON cell_keys(LOWER(value));
  CREATE TABLE IF NOT EXISTS excel_indexed_files(file_path TEXT PRIMARY KEY,size INTEGER NOT NULL,mtime_ns INTEGER NOT NULL,row_count INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS pending_clear(committed INTEGER PRIMARY KEY CHECK(committed=1));
  CREATE TABLE IF NOT EXISTS pending_batch_delete(committed INTEGER PRIMARY KEY CHECK(committed=1));

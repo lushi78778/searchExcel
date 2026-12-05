@@ -116,7 +116,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 	defer writer.close()
 	fullRebuild := rebuild && len(plan.unchanged) == 0
 	if fullRebuild {
-		if _, err = tx.Exec(clearSQL + " DROP INDEX IF EXISTS idx_cell_keys_row;"); err != nil {
+		if _, err = tx.Exec(clearSQL + " DROP INDEX IF EXISTS idx_cell_keys_row; DROP INDEX IF EXISTS idx_cell_keys_lower;"); err != nil {
 			return err
 		}
 	} else if rebuild {
@@ -283,7 +283,8 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 		}
 	} else {
 		if fullRebuild {
-			if _, err = tx.Exec("CREATE INDEX IF NOT EXISTS idx_cell_keys_row ON cell_keys(row_id);"); err != nil {
+			if _, err = tx.Exec(`CREATE INDEX IF NOT EXISTS idx_cell_keys_row ON cell_keys(row_id);
+				CREATE INDEX IF NOT EXISTS idx_cell_keys_lower ON cell_keys(LOWER(value));`); err != nil {
 				return fmt.Errorf("重建索引结构失败：%w", err)
 			}
 		}
