@@ -104,12 +104,17 @@ func (s *SearcherService) SearchWithOptions(ctx context.Context, queryText strin
 		cellCond, legacyCond = "LOWER(k.value)=LOWER(?)", "LOWER(identity_code)=LOWER(?)"
 	}
 
+	matchRows := "SELECT k.row_id FROM cell_keys k WHERE " + cellCond
+	if opts.Contains || opts.IgnoreCase {
+		// 同一行的多个单元格可能命中同一个关键词，先折叠成一条行身份。
+		matchRows = "SELECT DISTINCT k.row_id FROM cell_keys k WHERE " + cellCond
+	}
 	querySQL := `SELECT file_path,sheet_name,row_number,header_row_json,data_row_json FROM (
- SELECT s.file_path,s.sheet_name,r.row_number,s.header_json AS header_row_json,r.data_json AS data_row_json FROM cell_keys k
- JOIN excel_rows r ON r.id=k.row_id JOIN excel_sheets s ON s.id=r.sheet_id WHERE ` + cellCond + `
+	 SELECT s.file_path,s.sheet_name,r.row_number,s.header_json AS header_row_json,r.data_json AS data_row_json FROM (` + matchRows + `) k
+	 JOIN excel_rows r ON r.id=k.row_id JOIN excel_sheets s ON s.id=r.sheet_id
  UNION ALL
  SELECT DISTINCT file_path,sheet_name,0 AS row_number,header_row_json,data_row_json FROM records WHERE ` + legacyCond + `
- ) ORDER BY file_path,sheet_name,CASE WHEN row_number=0 THEN 1 ELSE 0 END,row_number LIMIT 200`
+	 ) ORDER BY file_path,sheet_name,CASE WHEN row_number=0 THEN 1 ELSE 0 END,row_number LIMIT 200`
 	stmt, err := s.db.PrepareContext(ctx, querySQL)
 	if err != nil {
 		return nil, 0, err

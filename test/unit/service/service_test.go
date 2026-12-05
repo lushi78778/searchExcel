@@ -695,6 +695,44 @@ func TestSQLiteTuningPragmasAndRebuildIndexIntegrity(t *testing.T) {
 	}
 }
 
+func TestContainsAppliesLimitToMatchingRows(t *testing.T) {
+	ss := testSearcher(t)
+	book := excelize.NewFile()
+	defer book.Close()
+	headers, first := make([]string, 200), make([]string, 200)
+	for i := range first {
+		headers[i], first[i] = fmt.Sprintf("列%d", i), fmt.Sprintf("匹配-%03d", i)
+	}
+	second := []string{"匹配-另一个独立数据行"}
+	for i, row := range [][]string{headers, first, second} {
+		axis, err := excelize.CoordinatesToCellName(1, i+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := book.SetSheetRow("Sheet1", axis, &row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := ss.GetDB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := ss.IndexExcelFile(tx, filepath.Join(t.TempDir(), "wide.xlsx"), book); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ignoreCase := range []bool{false, true} {
+		result, hits, err := ss.SearchWithOptions(context.Background(), "匹配", service.SearchOptions{Contains: true, IgnoreCase: ignoreCase})
+		rows := result["匹配"]
+		if err != nil || hits != 2 || len(rows) != 2 || rows[0].RowNumber != 2 || rows[1].RowNumber != 3 {
+			t.Fatalf("命中的两个不同数据行都应当返回，hits=%d err=%v", hits, err)
+		}
+	}
+}
+
 func TestSearchWithOptionsContainsAndIgnoreCase(t *testing.T) {
 	ss := testSearcher(t)
 	f := excelize.NewFile()
