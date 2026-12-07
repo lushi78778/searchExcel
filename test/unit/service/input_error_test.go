@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -148,6 +149,42 @@ func TestMalformedSheetDiscardsPartialIndex(t *testing.T) {
 	if err = os.WriteFile(bad, output.Bytes(), 0644); err != nil {
 		t.Fatal(err)
 	}
+	// 重新打包截断的 XML，保证 ZIP 校验正确，直接覆盖行迭代静默提前结束的场景。
+	var truncated bytes.Buffer
+	tw := zip.NewWriter(&truncated)
+	for _, entry := range r.File {
+		if entry.Name != "xl/worksheets/sheet1.xml" {
+			if err := tw.Copy(entry); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		data, err := r.Open(entry.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sheet, err := io.ReadAll(data)
+		if err := errors.Join(err, data.Close()); err != nil {
+			t.Fatal(err)
+		}
+		cut := bytes.Index(sheet, []byte(`r="A200"`))
+		if cut < 0 {
+			t.Fatal("找不到要截断的单元格")
+		}
+		part, err := tw.Create(entry.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(sheet[:cut]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "00-截断.xlsx"), truncated.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
 	// 确认样本能输出至少一个批次，然后在后续单元格坐标上失败。
 	probe, err := excelize.OpenFile(bad)
 	if err != nil {
@@ -182,6 +219,9 @@ func TestMalformedSheetDiscardsPartialIndex(t *testing.T) {
 	}
 	if _, hits, err := ss.SearchByID("KEPT"); err != nil || hits != 1 {
 		t.Fatalf("正常文件未完成：%d %v", hits, err)
+	}
+	if job := broker.Snapshot(); !strings.Contains(job.Message, "跳过 2 个") {
+		t.Fatalf("损坏的输入未报告：%+v", job)
 	}
 	var orphans int
 	if err = ss.GetDB().QueryRow("SELECT COUNT(*) FROM cell_keys k LEFT JOIN excel_rows r ON r.id=k.row_id WHERE r.id IS NULL").Scan(&orphans); err != nil || orphans != 0 {

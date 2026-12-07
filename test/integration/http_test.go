@@ -255,6 +255,24 @@ func TestSearchKeywordLimitIgnoresBlankAndTrailingLines(t *testing.T) {
 	}
 }
 
+func TestSearchExportXLSXReportsColumnLimit(t *testing.T) {
+	ss := testSearcher(t)
+	row := "[" + strings.Repeat(`"",`, excelize.MaxColumns-1) + `"WIDE"]`
+	if _, err := ss.GetDB().Exec(`INSERT INTO records(identity_code,file_path,sheet_name,header_row_json,data_row_json) VALUES('WIDE','宽表.xlsx','表一','[]',?)`, row); err != nil {
+		t.Fatal(err)
+	}
+	broker := sse.NewBroker()
+	engine := gin.New()
+	handler.RegisterRoutes(engine, service.NewFileService(nil, broker), ss, broker)
+	req := newLocalRequest(http.MethodPost, "/api/search/export", strings.NewReader(`{"query":"WIDE"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "CSV") {
+		t.Fatalf("导出超宽工作表时应提示 CSV：%d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestSearchExportXLSXExpandsColumnsAndPreservesRowNumbers(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	root := t.TempDir()

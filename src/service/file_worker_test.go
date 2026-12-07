@@ -2,11 +2,13 @@ package service
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/xuri/excelize/v2"
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/lushi78778/searchExcel/src/config"
 	"github.com/lushi78778/searchExcel/src/sse"
@@ -26,6 +29,12 @@ func TestFileWorkerHelper(t *testing.T) {
 		return
 	}
 	err := serveFileWorker(os.Stdin, os.Stdout, func(req workerRequest, encoder *json.Encoder) workerFrame {
+		if req.Operation == "extract" && strings.HasPrefix(filepath.Base(req.Output), ".导入-stop-extract-") {
+			if err := os.WriteFile(filepath.Join(req.Output, "partial.xlsx"), []byte("incomplete"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			os.Exit(24)
+		}
 		if trace := os.Getenv("SEARCH_EXCEL_TEST_WORKER_TRACE"); trace != "" {
 			file, err := os.OpenFile(trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 			if err != nil {
@@ -42,7 +51,8 @@ func TestFileWorkerHelper(t *testing.T) {
 			}
 			time.Sleep(time.Hour)
 		}
-		if !strings.HasPrefix(filepath.Base(req.Source), "stop-"+req.Operation) {
+		brokenReply := filepath.Base(req.Source) == "broken-reply.xlsx"
+		if !brokenReply && !strings.HasPrefix(filepath.Base(req.Source), "stop-"+req.Operation) {
 			return handleWorkerRequest(req, encoder)
 		}
 		switch req.Operation {
@@ -57,6 +67,11 @@ func TestFileWorkerHelper(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+		}
+		if brokenReply {
+			fmt.Fprintln(os.Stderr, "worker diagnostic before invalid reply")
+			fmt.Fprintln(os.Stdout, "{]")
+			os.Exit(23)
 		}
 		process, err := os.FindProcess(os.Getpid())
 		if err != nil {
@@ -157,11 +172,13 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 	defer broker.RemoveClient(updates)
 	indexer := NewIndexerService(ss, broker)
 	fs := NewFileService(indexer, broker)
-	executable, err := os.Executable()
+	stderr, err := os.Create(filepath.Join(root, "worker.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker := fileWorker{executable: executable, prefix: []string{"-test.run=^TestFileWorkerHelper$", "--"}}
+	defer stderr.Close()
+	worker := testFileWorker(t)
+	worker.stderr = stderr
 	fs.worker, indexer.worker = worker, worker
 	archive := filepath.Join(root, "fixtures.zip")
 	file, err := os.Create(archive)
@@ -182,18 +199,23 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 	xls := []byte("<html><table><tr><td>编号</td></tr><tr><td>GOOD-XLS</td></tr></table></html>")
 	write("stop-index.xls", []byte("<table><tr><td>编号</td></tr><tr><td>PARTIAL-XLS</td></tr></table>"))
 	write("stop-index.xlsx", workerWorkbook(t, "PARTIAL-XLSX"))
-	write("正常.xls", xls)
+	write("broken-reply.xlsx", workerWorkbook(t, "PARTIAL-REPLY"))
+	legacyName, err := simplifiedchinese.GB18030.NewEncoder().String("旧压缩格式/正常.xls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(legacyName, xls)
 	write("正常.xlsx", workerWorkbook(t, "GOOD-XLSX"))
 	if err := errors.Join(zipper.Close(), file.Close()); err != nil {
 		t.Fatal(err)
 	}
 	broker.TryStart("导入合成资料")
-	paths, skipped, err := extractExcelPaths(archive, files, &ArchiveBudget{broker: broker, ctx: context.Background()})
-	if err != nil || skipped != 0 || len(paths) != 4 {
+	paths, skipped, err := fs.extractUpload(archive, files)
+	if err != nil || skipped != 0 || len(paths) != 5 {
 		t.Fatalf("解压后路径数=%d 跳过=%d 错误=%v", len(paths), skipped, err)
 	}
 	fs.processDirectory(files, false, paths, skipped)
-	for key, count := range map[string]uint64{"GOOD-XLS": 1, "GOOD-XLSX": 1, "PARTIAL-XLSX": 0, "PARTIAL-XLS": 0} {
+	for key, count := range map[string]uint64{"GOOD-XLS": 1, "GOOD-XLSX": 1, "PARTIAL-XLSX": 0, "PARTIAL-XLS": 0, "PARTIAL-REPLY": 0} {
 		if _, got, err := ss.SearchByID(key); err != nil || got != count {
 			t.Fatalf("%s 命中 %d，预期 %d：%v", key, got, count, err)
 		}
@@ -201,7 +223,7 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(files, "stop-index.xls.xlsx")); !os.IsNotExist(err) {
 		t.Fatalf("半成品被发布：%v", err)
 	}
-	if job := broker.Snapshot(); job.Step != "finished" || job.Level != "warning" || !strings.Contains(job.Message, "跳过 2 个") {
+	if job := broker.Snapshot(); job.Step != "finished" || job.Level != "warning" || !strings.Contains(job.Message, "跳过 3 个") {
 		t.Fatalf("导入未带警告完成：%+v", job)
 	}
 	var messages []string
@@ -215,10 +237,65 @@ func TestImportContinuesAfterFileWorkersAreTerminated(t *testing.T) {
 		}
 	}
 	log := strings.Join(messages, "\n")
-	for _, name := range []string{"stop-index.xls", "stop-index.xlsx"} {
+	for _, name := range []string{"stop-index.xls", "stop-index.xlsx", "broken-reply.xlsx"} {
 		if !strings.Contains(log, "已跳过「"+name+"」") || !strings.Contains(log, "子进程中断") {
 			t.Fatalf("缺少中断记录 %s：%s", name, log)
 		}
+	}
+	if !strings.Contains(log, "exit status 23") {
+		t.Fatalf("缺少子进程实际退出码：%s", log)
+	}
+	data, err := os.ReadFile(stderr.Name())
+	if err != nil || !strings.Contains(string(data), "worker diagnostic before invalid reply") {
+		t.Fatalf("缺少子进程错误输出：%q (%v)", data, err)
+	}
+	path := fmt.Sprintf("%q", filepath.Join(files, "旧压缩格式", "正常.xls"))
+	last := -1
+	for _, phase := range []string{"开始解压条目", "开始写入解压条目", "解压条目结束"} {
+		pos := strings.Index(string(data), phase+"：文件="+path)
+		if pos <= last {
+			t.Fatalf("缺少按顺序记录的解压阶段 %s：%s", phase, data)
+		}
+		last = pos
+	}
+}
+
+func TestUploadSurvivesArchiveWorkerExit(t *testing.T) {
+	root := t.TempDir()
+	old := config.Conf.Paths.FilesPath
+	config.Conf.Paths.FilesPath = root
+	t.Cleanup(func() { config.Conf.Paths.FilesPath = old })
+	broker := sse.NewBroker()
+	fs := NewFileService(nil, broker)
+	fs.worker = testFileWorker(t)
+	var formBody bytes.Buffer
+	writer := multipart.NewWriter(&formBody)
+	part, err := writer.CreateFormFile("file", "stop-extract.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("ZIP worker failure fixture")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	form, err := multipart.NewReader(&formBody, writer.Boundary()).ReadForm(1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer form.RemoveAll()
+	err = fs.SaveAndUnzip(form.File["file"][0])
+	var interrupted *workerInterrupted
+	if !errors.As(err, &interrupted) || !strings.Contains(err.Error(), "exit status 24") {
+		t.Fatalf("expected an archive worker interruption: %v", err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("failed batch was retained: %v %v", entries, err)
+	}
+	if snapshot := broker.Snapshot(); snapshot.Step != "error" || !broker.TryStart("下一批") {
+		t.Fatalf("interrupted archive left the server busy: %+v", snapshot)
 	}
 }
 

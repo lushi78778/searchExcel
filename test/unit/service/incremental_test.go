@@ -1,12 +1,14 @@
 package service_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lushi78778/searchExcel/src/config"
 	"github.com/lushi78778/searchExcel/src/service"
 	"github.com/lushi78778/searchExcel/src/sse"
 )
@@ -83,6 +85,64 @@ func TestIncrementalRebuildReusesUnchangedFilesAndUpdatesOnlyChanges(t *testing.
 	}
 	if state := broker.Snapshot(); !strings.Contains(state.Message, "复用 5 个") {
 		t.Fatalf("unchanged second run did not reuse every workbook: %+v", state)
+	}
+}
+
+func TestForcedRebuildRereadsReplacementWithUnchangedMetadata(t *testing.T) {
+	root := t.TempDir()
+	previous := config.Conf.Paths.FilesPath
+	config.Conf.Paths.FilesPath = root
+	t.Cleanup(func() { config.Conf.Paths.FilesPath = previous })
+	path := filepath.Join(root, "工作簿.xls")
+	stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
+	write := func(key string) {
+		t.Helper()
+		data := "<table><tr><td>编号</td></tr><tr><td>" + key + "</td></tr></table>"
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ss := testSearcher(t)
+	broker := sse.NewBroker()
+	indexer := service.NewIndexerService(ss, broker)
+	write("OLD")
+	if err := indexer.IndexDirectory(root, false); err != nil {
+		t.Fatal(err)
+	}
+	write("NEW")
+	if err := indexer.IndexDirectory(root, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, hits, err := ss.SearchByID("OLD"); err != nil || hits != 1 {
+		t.Fatalf("同大小同时间的替换未保持增量复用行为：%d %v", hits, err)
+	}
+	updates := make(chan string, 30)
+	broker.AddClient(updates)
+	defer broker.RemoveClient(updates)
+	<-updates // 丢弃订阅时发送的上次任务快照。
+	if err := service.NewFileService(indexer, broker).RebuildAll(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	var job sse.ProgressUpdate
+	for job.Step != "finished" {
+		select {
+		case raw := <-updates:
+			if err := json.Unmarshal([]byte(raw), &job); err != nil || job.Step == "error" {
+				t.Fatalf("强制重读失败：%+v %v", job, err)
+			}
+		case <-deadline.C:
+			t.Fatal("强制重读超时")
+		}
+	}
+	for key, want := range map[string]uint64{"OLD": 0, "NEW": 1} {
+		if _, hits, err := ss.SearchByID(key); err != nil || hits != want {
+			t.Fatalf("强制重读后 %s 命中 %d，预期 %d：%v", key, hits, want, err)
+		}
 	}
 }
 
