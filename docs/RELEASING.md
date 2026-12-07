@@ -49,6 +49,8 @@ gh workflow run windows-compat.yml --ref "$tag"
 
 推送新的主/次版本标签即可触发 `release.yml`。工作流读取全部正式标签并按数值比较，只有主版本或次版本增长时继续。
 
+补丁版需要同时交付 Win7 兼容附件时，可从同一标签手动构建六个 `stable` 标准包，并运行 `windows-compat.yml` 获取两个 `preview` 包和运行报告。校验各自产物后合并 ZIP 的 SHA-256 清单，所有附件在同一个正式发布草稿中通过校验后再公开。
+
 ## 产物名称和状态
 
 版本化构建需要 Git、Go、Python 3.8+ 和 ZIP 工具，并从标签的干净检出执行。

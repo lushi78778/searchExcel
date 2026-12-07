@@ -1,6 +1,6 @@
-# 搜表 v2.9.1 发布说明
+# 搜表 v2.9.2 发布说明
 
-本页记录仓库版本的变化。标准发布包含 Windows、macOS 和 Linux 的 x64 与 ARM64 包，全平台预发布可附带 Win7 SP1 / Win10 x64 兼容试用包。公开附件以对应发布页面为准。
+本版包含 Windows、macOS 和 Linux 的 x64 与 ARM64 标准包，另附 Win7 SP1 / Win10 x64 兼容试用包。
 
 请在独立目录或完成备份后升级使用，并核验搜索结果。
 
@@ -17,7 +17,10 @@
 
 ## 本次更新
 
-- **安全加固**：全部 `POST /api/*` 接口统一强制校验 `X-Requested-With: searchExcel`，封堵旧版浏览器无 `Sec-Fetch-Site` 或空 `Content-Type` 的跨站 POST 风险；为所有响应补充 `Content-Security-Policy`、`X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff` 和 `Referrer-Policy: no-referrer` 安全头；为 JSON 接口增加 256 KiB 请求体上限，为包含匹配预计算 DFA 增加 4096 字节总长度上限（超限自动回退 SQLite 扫描），下载接口统一屏蔽全部以 `.` 开头的隐藏目录，并为 HTTP 服务补充 `IdleTimeout`。
+- **修复 Win7 上的 ZIP 导入中断。** 解压文件直接写入隐藏批次，整批校验后统一发布，省去逐个移动 Excel 文件的步骤。中断留下的暂存目录不会进入检索或下载。
+- **完善导入与整理。** 校验 XLSX 工作表 XML，跳过截断的工作簿。“重新整理”增加强制重读选项，适用于大小和修改时间都未变化的文件替换。
+- **改善失败反馈。** Windows 保留本地诊断日志。启动失败返回非零退出码。搜索结果超过 Excel 列数上限时提示改用 CSV。
+- **持久化 SQLite 辅助文件。** Docker Compose 挂载整个数据库目录，主库和 WAL 一起保存。旧版容器升级前请按[部署指南](https://github.com/lushi78778/searchExcel/blob/v2.9.2/docs/DEPLOYMENT.md)迁移主库。
 
 - CI 与发布包标记版本和状态，附上构建元信息和程序 SHA-256，正式发布前核对版本标签、构建提交与上传附件。
 
@@ -44,7 +47,7 @@
 
 - 空库首次导入与全量重建均延迟构建 `cell_keys` 二级索引，减少机械硬盘随机写入放大。
 - 目录可写探测增加 TTL 缓存（正常 60 秒、异常 5 秒），减少状态轮询引起的机械硬盘唤醒与杀软扫描；`.xls` 数值显示格式化复用样式并增加小容量结果缓存。
-- ZIP 在主进程解压并校验，内嵌 ZIP 使用较短的解压目录。Windows 的 XLS 与 XLSX 读取共用文件子进程池。
+- Windows 使用子进程解压 ZIP，XLS 与 XLSX 读取共用文件子进程池。内嵌 ZIP 使用较短的解压目录。
 - SQLite 使用 WAL、`synchronous=NORMAL` 和 32 MiB 页缓存。解压与索引按 CPU 与内存自动安排并发，低内存设备采用 Go 运行时软内存保护。
 - Windows 启动时关闭控制台 QuickEdit。前端补齐旧 Chromium 所需的 API 并使用兼容语法。集成测试在测试辅助代码中配置回环地址。
 
@@ -63,7 +66,7 @@
 | `SHA256SUMS` | 核对全部 ZIP 的下载完整性 |
 | `windows-check-report.json` | 对应兼容包在 Windows Server 2022 上的自动检查报告 |
 
-其中 `<version>` 为版本标签（如 `v2.9.1`），`<channel>` 为 `stable`（正式发布）或 `prerelease`（预发布）。
+其中 `<version>` 为版本标签（如 `v2.9.2`）。本次标准包标记为 `stable`，Win7 兼容包和自检包标记为 `preview`。
 
 使用期间保留程序窗口。页面没有打开时，将窗口中的本机地址复制到兼容浏览器。Firefox 115 ESR 已完成早期 Win7 开发构建的页面验证，当前包的旧系统浏览器表现仍待复验。
 
@@ -71,7 +74,7 @@
 
 - 本地回归覆盖批次删除恢复、搜索去重与批量匹配、Excel 导出列对齐、增量整理、XLS 显示值和原件下载。
 - Windows 兼容包的运行结果按标签和程序 SHA-256 核对，以发布附件中的独立检查报告为准。
-- G3240 / 4 GB、办公 i5、Win7 SP1 和 Win10 的实体机效果仍需复测。历史环境、样本和工具见 [Windows 兼容验证](WINDOWS_COMPAT.md)。
+- Win7 实机通过了修复开发包的原 ZIP 导入，共 880 个 Excel、427,010 行，跳过 0 个文件。版本化兼容包的独立运行结果见发布附件。详细范围见 [Windows 兼容验证](https://github.com/lushi78778/searchExcel/blob/v2.9.2/docs/WINDOWS_COMPAT.md)。
 
 ## 目标机器测试建议
 

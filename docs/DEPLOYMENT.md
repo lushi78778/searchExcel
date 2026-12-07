@@ -9,15 +9,14 @@
 在源码仓库根目录执行以下 Bash 命令：
 
 ```bash
-mkdir -p files
-[ -e data.db ] || touch data.db
+mkdir -p files database
 docker compose up -d --build --wait
 docker compose port search-excel-app 8080
 ```
 
 最后一条命令显示主机映射端口。比如输出 `127.0.0.1:32768`，在 Docker 主机本机浏览器访问 `http://127.0.0.1:32768`。容器内部使用 8080，主机端口由 Docker 自动分配，容器不会自动打开浏览器。
 
-首次部署必须先创建 `data.db` 文件，避免单文件挂载被 Docker 创建成目录。如果它已被误建成目录，请先停止容器并检查内容，再自行处理，勿直接删除不明数据。
+Compose 要求主机 `database/` 目录已经存在。服务会在其中创建数据库。
 
 [Docker Compose 配置](https://github.com/lushi78778/searchExcel/blob/master/docker-compose.yml) 默认仅在主机回环地址发布端口。需要远程访问时，应通过具备访问限制、认证和传输保护的反向代理提供服务。本工具没有内置账号、权限隔离或 HTTPS。
 
@@ -26,9 +25,22 @@ docker compose port search-excel-app 8080
 | 主机 | 容器内 |
 | --- | --- |
 | `./files/` | `/app/files/` |
-| `./data.db` | `/app/data.db` |
+| `./database/`（含 `data.db` 及 SQLite 辅助文件） | `/app/database/` |
 
-备份前先用 `docker compose stop` 正常停止服务，再一起备份主机上的 `files/` 和 `data.db`。SQLite 的 `data.db-wal`、`data.db-shm` 可能位于容器内的 `/app/`，默认 Compose 只挂载数据库主文件。容器异常退出时，先保留原容器和辅助文件，再排查或恢复数据库。重建镜像会继续使用这两个主机挂载。
+备份前先用 `docker compose stop` 正常停止服务，再一起备份主机上的 `files/` 和 `database/`。SQLite 主库和 WAL 属于同一份持久化状态，应保留在同一目录。一个资料目录和数据库供一个服务实例使用。[SQLite WAL 文件说明](https://sqlite.org/wal.html#the_wal_file)
+
+### 迁移旧版单文件挂载
+
+旧版 Compose 将 `./data.db` 单独挂载。升级时先正常停止旧容器，以便 SQLite 关闭连接并把待写入的 WAL 内容刷回主库。保留原容器和原数据库，完成以下复制后再重建容器：
+
+```bash
+docker compose stop
+mkdir -p database
+cp -pn data.db database/data.db
+docker compose up -d --build --wait
+```
+
+如 `database/data.db` 已存在，请先确认应使用哪份库。若旧容器曾异常退出且无法正常停机，应先保留旧容器及其 `/app/data.db-wal`，与数据库主文件一起核查恢复后再升级。原生程序默认的 `./data.db` 路径继续适用。
 
 ## 常用命令
 

@@ -8,7 +8,7 @@
 
 [下载程序包](https://github.com/lushi78778/searchExcel/releases/latest) · [发布说明](docs/RELEASE_NOTES.md) · [源码仓库](https://github.com/lushi78778/searchExcel)
 
-**当前正式版本 v2.9.1** 支持构建 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。已公开的安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
+**当前正式版本 v2.9.2** 提供 Windows、macOS 和 Linux 的 x64 与 ARM64 包，以及单独的 Win7 SP1 / Win10 x64 兼容试用包。安装包见 [发布页](https://github.com/lushi78778/searchExcel/releases)。
 
 ## 一般使用流程
 
@@ -28,13 +28,13 @@
 | --- | --- | --- |
 | Windows：Intel / AMD 64 位 | `windows_amd64` | 双击 `start.bat` |
 | Windows：ARM 64 位 | `windows_arm64` | 双击 `start.bat` |
-| Windows 7 SP1 / Windows 10：Intel / AMD 64 位兼容试用 | `windows_amd64_win7_preview` | 解压预发布附件后双击 `start.bat` |
+| Windows 7 SP1 / Windows 10：Intel / AMD 64 位兼容试用 | `windows_amd64_win7_preview` | 解压兼容包后双击 `start.bat` |
 | macOS：Apple 芯片 | `darwin_arm64` | 双击 `start.command` |
 | macOS：Intel 芯片 | `darwin_amd64` | 双击 `start.command` |
 | Linux：x86_64 | `linux_amd64` | 运行 `./start.sh` |
 | Linux：ARM64 | `linux_arm64` | 运行 `./start.sh` |
 
-发布附件按平台提供 ZIP。文件名含版本号、状态和上表的平台标识，例如 `searchExcel_v2.9.1_stable_windows_amd64.zip`。正式版标记为 `stable`，RC 预发布标记为 `prerelease`。旧发布与本地开发包可能使用 `searchExcel_windows_amd64.zip` 这类短文件名。
+发布附件按平台提供 ZIP。文件名含版本号、状态和上表的平台标识，例如 `searchExcel_v2.9.2_stable_windows_amd64.zip`。正式标准包标记为 `stable`，兼容试用包标记为 `preview`，RC 预发布标记为 `prerelease`。
 
 使用 `SHA256SUMS` 核对下载完整性，或在解压后的 `BUILD_INFO.json` 中查看版本、状态、平台、源代码提交和可执行文件 SHA-256。命令行执行 `searchExcel --version`（Windows 为 `searchExcel.exe --version`）也可以查看程序版本。发布包不含录入数据。
 
@@ -80,7 +80,7 @@
 - 备份：一起复制 `files/` 和 `data.db`；如仍有数据库辅助文件，也一并保留。
 - 恢复到新目录：新建索引的来源路径会随 `files/` 迁移。使用旧版创建的索引时，迁移后请执行一次“重新整理”。
 - 升级：先备份，再替换程序和启动脚本，保留原来的数据目录。发布包不携带数据库或上传文件。
-- 重新整理会索引新增和变更的 `.xls`、`.xlsx`，移除已删除来源的搜索记录，复用大小与修改时间均未变的索引。旧数据库首次整理时会补录文件信息。无法读取的表格会跳过。文件全部处理失败、任务取消或发生系统错误时，保留已有索引。
+- 重新整理会索引新增和变更的 `.xls`、`.xlsx`，移除已删除来源的搜索记录，复用大小与修改时间均未变的索引。替换文件后若保留了原大小和修改时间，可勾选“强制重读所有文件”。无法读取的表格会跳过。文件全部处理失败、任务取消或发生系统错误时，保留已有索引。
 - 删除单批资料时，在“已导入批次”选择目标批次。确认删除后会清理该批次的文件和索引。
 - 清空资料：使用页面中的“清空全部数据”，会删除上传文件和索引，**无法撤销**。
 
@@ -103,6 +103,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [开发指南](docs/DEVELOPMENT.md) | 源码结构、本地运行、配置、接口、测试和打包 |
+| [v2.9.2 项目审计](docs/AUDIT.md) | 数据一致性、接口安全、性能、部署与验证范围 |
 | [部署指南](docs/DEPLOYMENT.md) | 可选 Docker 部署、端口、镜像源及数据挂载 |
 | [发布指南](docs/RELEASING.md) | GitHub Actions、版本门禁、手动补丁发布 |
 | [Windows 兼容验证](docs/WINDOWS_COMPAT.md) | Win7 / Win10 共用试用构建、独立检查与实测边界 |
