@@ -8,8 +8,10 @@
 # 录入数据、数据库及其日志或旧副本不能进入镜像。
 /files/
 /data.db*
+/database/
 /backups/
 /local-test/
+/logs/
 *.xlsx
 *.xls
 *.zip

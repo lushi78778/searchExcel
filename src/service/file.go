@@ -55,20 +55,20 @@ func (s *FileService) SetContext(ctx context.Context) {
 }
 
 // UseFileWorkers 在 HTTP 服务开始接收请求前启用文件处理子进程。
-func (s *FileService) UseFileWorkers(executable string) {
-	s.worker = fileWorker{executable: executable}
+func (s *FileService) UseFileWorkers(executable string, diagnosticFile *os.File) {
+	s.worker = fileWorker{executable: executable, stderr: diagnosticFile}
 	if s.indexer != nil {
 		s.indexer.worker = s.worker
 	}
 }
 
-func (s *FileService) startJob(dir string, rebuild bool, known []string, skipped int) error {
+func (s *FileService) startJob(dir string, rebuild, readAll bool, known []string, skipped int) error {
 	if err := s.enterJob(); err != nil {
 		return err
 	}
 	go func() {
 		defer activeJobs.Done()
-		s.processDirectory(dir, rebuild, known, skipped)
+		s.processDirectoryWithMode(dir, rebuild, readAll, known, skipped)
 	}()
 	return nil
 }
@@ -96,10 +96,19 @@ func (s *FileService) fail(err error) {
 }
 
 func (s *FileService) RebuildIndex() error {
+	return s.rebuildIndex(false)
+}
+
+// RebuildAll 强制重读原件，覆盖大小和修改时间相同的文件替换。
+func (s *FileService) RebuildAll() error {
+	return s.rebuildIndex(true)
+}
+
+func (s *FileService) rebuildIndex(readAll bool) error {
 	if !s.broker.TryStart("正在重新整理已上传文件，请稍候…") {
 		return ErrBusy
 	}
-	if err := s.startJob(config.Conf.Paths.FilesPath, true, nil, 0); err != nil {
+	if err := s.startJob(config.Conf.Paths.FilesPath, true, readAll, nil, 0); err != nil {
 		s.fail(err)
 		return err
 	}
@@ -141,7 +150,7 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 		stem = string([]rune(stem)[:20])
 	}
 	stem = strings.ReplaceAll(stem, "*", "_")
-	dest, err = os.MkdirTemp(root, "导入-"+stem+"-")
+	dest, err = os.MkdirTemp(root, ".导入-"+stem+"-")
 	if err != nil {
 		return fmt.Errorf("无法创建上传目录，请检查目录权限：%w", err)
 	}
@@ -171,12 +180,62 @@ func (s *FileService) SaveAndUnzip(file *multipart.FileHeader) (err error) {
 		Step:    "extracting",
 		Message: fmt.Sprintf("正在递归解压（最多 %d 个任务），请稍候…", workerCount("EXTRACT_WORKERS", 8)),
 	})
-	paths, skipped, err := extractExcelPaths(saved, dest, &ArchiveBudget{broker: s.broker, ctx: s.ctx})
+	paths, skipped, err := s.extractUpload(saved, dest)
 	if err != nil {
 		return err
 	}
-	os.Remove(saved)
-	return s.startJob(dest, false, paths, skipped)
+	if err = os.Remove(saved); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("无法清理上传压缩包：%w", err)
+	}
+	published := filepath.Join(root, strings.TrimPrefix(filepath.Base(dest), "."))
+	if err = publishUpload(dest, published, paths); err != nil {
+		return err
+	}
+	dest = published
+	log.Printf("解压完成：批次=%q Excel=%d 跳过=%d", filepath.Base(dest), len(paths), skipped)
+	return s.startJob(dest, false, false, paths, skipped)
+}
+
+func publishUpload(stage, dest string, paths []string) error {
+	for i, path := range paths {
+		rel, err := filepath.Rel(stage, path)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			return fmt.Errorf("解压结果包含批次目录之外的文件：%q", path)
+		}
+		paths[i] = filepath.Join(dest, rel)
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			err = os.ErrExist
+		}
+		return fmt.Errorf("导入批次目录无法发布：%w", err)
+	}
+	if err := os.Rename(stage, dest); err != nil {
+		return fmt.Errorf("导入批次目录无法发布：%w", err)
+	}
+	return nil
+}
+
+func (s *FileService) extractUpload(path, dest string) ([]string, int, error) {
+	if s.worker.executable == "" {
+		return extractExcelPaths(path, dest, &ArchiveBudget{broker: s.broker, ctx: s.ctx, privateBatch: true})
+	}
+	var paths []string
+	result, err := s.worker.run(s.ctx, workerRequest{Operation: "extract", Source: path, Output: dest}, func(frame workerFrame) error {
+		if update := frame.ArchiveProgress; update != nil {
+			if update.Step == "" {
+				s.broker.Log(update.Level, update.Message)
+			} else {
+				s.broker.Notify(*update)
+			}
+		}
+		paths = append(paths, frame.ExtractedPaths...)
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return paths, result.ArchiveSkipped, nil
 }
 
 // ProcessDirectory 索引目录下的原始表格，遇到系统错误时尝试隔离新批次。
@@ -185,9 +244,14 @@ func (s *FileService) ProcessDirectory(dir string, rebuild bool, known ...string
 }
 
 func (s *FileService) processDirectory(dir string, rebuild bool, known []string, skipped int) {
+	s.processDirectoryWithMode(dir, rebuild, false, known, skipped)
+}
+
+func (s *FileService) processDirectoryWithMode(dir string, rebuild, readAll bool, known []string, skipped int) {
+	log.Printf("开始整理：目录=%q 重建=%t", dir, rebuild)
 	var err error
 	if s.indexer != nil {
-		err = s.indexer.indexDirectory(dir, rebuild, known, skipped, s.worker)
+		err = s.indexer.indexDirectory(dir, rebuild, readAll, known, skipped, s.worker)
 	}
 	if err != nil {
 		if !rebuild && !errors.Is(err, context.Canceled) {

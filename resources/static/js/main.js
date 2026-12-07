@@ -562,7 +562,11 @@ document.addEventListener("DOMContentLoaded", () => {
     uploading = true;
     lock();
     try {
-      const data = await request("/api/system/rebuild", { method: "POST" });
+      const full = $("rebuildAll");
+      const url = full && full.checked
+        ? "/api/system/rebuild?full=1"
+        : "/api/system/rebuild";
+      const data = await request(url, { method: "POST" });
       status("managementStatus", data.message);
       await refresh();
     } catch (e) {

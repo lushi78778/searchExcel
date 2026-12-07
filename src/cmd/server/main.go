@@ -18,7 +18,7 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == service.FileWorkerFlag {
 		service.ApplyAdaptiveMemoryLimit(true)
 		if err := service.RunFileWorker(os.Stdin, os.Stdout); err != nil {
-			log.Fatal(err)
+			log.Fatalf("文件处理子进程 PID=%d：%v", os.Getpid(), err)
 		}
 		return
 	}
@@ -29,5 +29,7 @@ func main() {
 		fmt.Printf("searchExcel %s (%s)\n", buildVersion, releaseStatus)
 		return
 	}
-	app.Run(context.Background(), *configPath)
+	if err := app.Run(context.Background(), *configPath, buildVersion, releaseStatus); err != nil {
+		log.Fatal(err)
+	}
 }

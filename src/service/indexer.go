@@ -39,7 +39,7 @@ func (s *IndexerService) SetContext(ctx context.Context) {
 
 // IndexDirectory 并发读取目录下的 XLS 和 XLSX 文件并在单个数据库事务中写入索引。
 func (s *IndexerService) IndexDirectory(dir string, rebuild bool) error {
-	return s.indexDirectory(dir, rebuild, nil, 0, s.worker)
+	return s.indexDirectory(dir, rebuild, false, nil, 0, s.worker)
 }
 
 func indexableWorkbook(path string) bool {
@@ -47,7 +47,7 @@ func indexableWorkbook(path string) bool {
 	return strings.EqualFold(ext, ".xlsx") || strings.EqualFold(ext, ".xls")
 }
 
-func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string, priorSkipped int, worker fileWorker) error {
+func (s *IndexerService) indexDirectory(dir string, rebuild, readAll bool, known []string, priorSkipped int, worker fileWorker) error {
 	dir = canonicalIndexPath(dir)
 	var paths []string
 	seen := map[string]bool{}
@@ -108,10 +108,11 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 		return err
 	}
 	defer tx.Rollback()
-	plan, err := planIndexFiles(s.ctx, tx, paths, rebuild)
+	plan, err := planIndexFiles(s.ctx, tx, paths, rebuild && !readAll)
 	if err != nil {
 		return err
 	}
+	log.Printf("索引计划：待处理=%d 复用=%d", len(plan.pending), len(plan.unchanged))
 	writer := newIndexWriter(tx)
 	defer writer.close()
 	fullRebuild := rebuild && len(plan.unchanged) == 0
@@ -294,6 +295,7 @@ func (s *IndexerService) indexDirectory(dir string, rebuild bool, known []string
 			return err
 		}
 	} else {
+		log.Printf("准备提交索引：文件=%d 跳过=%d 行=%d 重建二级索引=%t", successful, skipped, totalRows, deferIndexBuild)
 		if deferIndexBuild {
 			if _, err = tx.Exec(`CREATE INDEX IF NOT EXISTS idx_cell_keys_row ON cell_keys(row_id);
 				CREATE INDEX IF NOT EXISTS idx_cell_keys_lower ON cell_keys(LOWER(value));`); err != nil {
@@ -353,10 +355,15 @@ func readIndexFile(ctx context.Context, path, tempDir string, emit func(indexBat
 		return readXLSIndex(ctx, path, emit)
 	}
 	f, err := excelize.OpenFile(path, excelize.Options{UnzipXMLSizeLimit: 8 << 20, UnzipSizeLimit: MaxExpandedBytes, TmpDir: tempDir})
+	if f != nil {
+		defer f.Close()
+	}
 	if err != nil {
 		return classifyInputError(err)
 	}
-	defer f.Close()
+	if err := validateWorksheetXML(ctx, path, f); err != nil {
+		return classifyInputError(err)
+	}
 	_, err = readWorkbook(ctx, path, f, emit)
 	return classifyInputError(err)
 }

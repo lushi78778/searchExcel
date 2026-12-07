@@ -12,6 +12,7 @@ services:
       - "127.0.0.1::8080"
     environment:
       TZ: Asia/Shanghai
+      SEARCH_EXCEL_DATABASE_PATH: /app/database/data.db
       EXTRACT_WORKERS: ${EXTRACT_WORKERS:-}
       INDEX_WORKERS: ${INDEX_WORKERS:-}
       CONVERT_WORKERS: ${CONVERT_WORKERS:-}
@@ -21,11 +22,14 @@ services:
       timeout: 5s
       start_period: 5s
       retries: 3
-    # 文件和数据库保存在本机，重建容器不会清空资料。
-    # 首次启动前请手动创建 files 目录和 data.db 文件，参见 docs/DEPLOYMENT.md。
     volumes:
       - ./files:/app/files
-      - ./data.db:/app/data.db
+      # 同一个目录持久化 SQLite 主库与 WAL。已有部署先按文档迁移。
+      - type: bind
+        source: ./database
+        target: /app/database
+        bind:
+          create_host_path: false
     # 为后台任务取消和事务回滚预留时间。
     stop_grace_period: 60s
     restart: unless-stopped

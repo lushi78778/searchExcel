@@ -209,7 +209,11 @@ func (h *SystemHandler) finishError(c *gin.Context, err error) {
 }
 
 func (h *SystemHandler) RebuildIndex(c *gin.Context) {
-	if err := h.fileService.RebuildIndex(); err != nil {
+	rebuild := h.fileService.RebuildIndex
+	if c.Query("full") == "1" {
+		rebuild = h.fileService.RebuildAll
+	}
+	if err := rebuild(); err != nil {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}

@@ -12,7 +12,6 @@ import (
 	"syscall"
 
 	"github.com/lushi78778/searchExcel/src/config"
-	"github.com/lushi78778/searchExcel/src/sse"
 	"github.com/lushi78778/searchExcel/src/xlsimport"
 )
 
@@ -60,7 +59,7 @@ func fileUnavailable(err error) bool {
 	return false
 }
 
-func warnFileSkipped(b *sse.Broker, path string, err error) {
+func warnFileSkipped(b interface{ Log(level, message string) }, path string, err error) {
 	name := filepath.Base(path)
 	if relative, relErr := filepath.Rel(config.Conf.Paths.FilesPath, path); relErr == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
 		name = relative
@@ -71,7 +70,7 @@ func warnFileSkipped(b *sse.Broker, path string, err error) {
 	var interrupted *workerInterrupted
 	switch {
 	case errors.As(err, &interrupted):
-		reason = interrupted.Error() + "；请核对系统事件或安全软件的处理记录"
+		reason = interrupted.Error() + "；原文件已保留，可查看诊断日志"
 	case errors.Is(err, os.ErrNotExist):
 		reason = "文件已不存在，可能已被移动、删除或隔离"
 	case runtime.GOOS == "windows" && errors.As(err, &code) && (code == 225 || code == 226):

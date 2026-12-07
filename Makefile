@@ -48,8 +48,8 @@ package:
 up: start
 
 docker-up:
-	mkdir -p files
-	test -e data.db || touch data.db
+	@test ! -e data.db || test -s database/data.db || { printf '%s\n' '检测到旧版 data.db，请先按 docs/DEPLOYMENT.md 停止旧容器并迁入 database/。'; exit 1; }
+	mkdir -p files database
 	docker compose up -d --build --wait
 
 docker-down:

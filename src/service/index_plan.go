@@ -52,12 +52,12 @@ func loadIndexedFiles(tx *sql.Tx) (map[string]indexedFile, error) {
 	return files, rows.Err()
 }
 
-func planIndexFiles(ctx context.Context, tx *sql.Tx, paths []string, rebuild bool) (indexPlan, error) {
+func planIndexFiles(ctx context.Context, tx *sql.Tx, paths []string, reuseIndex bool) (indexPlan, error) {
 	plan := indexPlan{
 		stamps: make(map[string]fileStamp, len(paths)), unreadable: map[string]error{}, unchanged: map[string]int{},
 	}
 	var previous map[string]indexedFile
-	if rebuild {
+	if reuseIndex {
 		var err error
 		previous, err = loadIndexedFiles(tx)
 		if err != nil {

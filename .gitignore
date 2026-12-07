@@ -5,9 +5,11 @@
 
 # 录入数据、数据库及其日志或旧副本。
 /data.db*
+/database/
 /files/
 /backups/
 /local-test/
+/logs/
 
 # 编译、打包和测试产物。
 /build/

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -21,8 +22,13 @@ import (
 )
 
 // Run 装配业务服务、挂载路由、启动 HTTP 服务并处理优雅停机。
-func Run(ctx context.Context, configPath string) {
+func Run(ctx context.Context, configPath, version, status string) error {
 	disableConsoleQuickEdit()
+	var diagnosticFile *os.File
+	if runtime.GOOS == "windows" {
+		diagnosticFile = startDiagnostics()
+	}
+	log.Printf("网页服务启动：版本=%s 状态=%s PID=%d Go=%s 平台=%s/%s", version, status, os.Getpid(), runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	if limit := service.ApplyAdaptiveMemoryLimit(false); limit > 0 {
 		log.Printf("低配内存保护：主进程软内存上限=%dMiB", limit>>20)
 	}
@@ -35,15 +41,12 @@ func Run(ctx context.Context, configPath string) {
 	broker.Start()
 
 	searchSvc := service.NewSearcherService()
+	defer searchSvc.Close()
 	if err := searchSvc.RecoverPendingClear(); err != nil {
-		log.Printf("无法恢复上一次清空操作：%v", err)
-		_ = searchSvc.Close()
-		return
+		return fmt.Errorf("无法恢复上一次清空操作：%w", err)
 	}
 	if err := searchSvc.RecoverPendingBatchDelete(); err != nil {
-		log.Printf("无法恢复上一次批次删除：%v", err)
-		_ = searchSvc.Close()
-		return
+		return fmt.Errorf("无法恢复上一次批次删除：%w", err)
 	}
 	indexSvc := service.NewIndexerService(searchSvc, broker)
 	indexSvc.SetContext(ctx)
@@ -51,28 +54,26 @@ func Run(ctx context.Context, configPath string) {
 	if runtime.GOOS == "windows" {
 		executable, err := os.Executable()
 		if err != nil {
-			log.Printf("无法定位文件处理子进程：%v", err)
-			_ = searchSvc.Close()
-			return
+			return fmt.Errorf("无法定位文件处理子进程：%w", err)
 		}
-		fileSvc.UseFileWorkers(executable)
-		log.Printf("网页服务 PID=%d，已启用逐文件处理子进程。", os.Getpid())
+		fileSvc.UseFileWorkers(executable, diagnosticFile)
+		log.Print("已启用 ZIP 解压和逐文件处理子进程。")
 	}
 
 	gin.SetMode(gin.ReleaseMode)
-	engine := gin.Default()
+	engine := gin.New()
+	engine.Use(gin.Logger(), gin.RecoveryWithWriter(log.Writer()))
 	_ = engine.SetTrustedProxies(nil)
 	handler.RegisterRoutes(engine, fileSvc, searchSvc, broker)
 
 	listener, err := ListenHTTP(config.Conf.Server.Port)
 	if err != nil {
-		log.Printf("无法启动服务：%v", err)
-		_ = searchSvc.Close()
-		return
+		return fmt.Errorf("无法启动服务：%w", err)
 	}
 	defer listener.Close()
 	port := listener.Addr().(*net.TCPAddr).Port
 	url := fmt.Sprintf("http://127.0.0.1:%d", port)
+	log.Printf("网页服务已监听：%s", url)
 	fmt.Println("========================================")
 	fmt.Println("   Excel 搜索工具正在启动…")
 	if inContainer() {
@@ -99,11 +100,13 @@ func Run(ctx context.Context, configPath string) {
 		}()
 	}
 
+	var serveErr error
 	select {
 	case <-ctx.Done():
+		log.Printf("收到停止信号：%v", context.Cause(ctx))
 	case err := <-errCh:
-		if err != nil && err != http.ErrServerClosed {
-			log.Printf("服务启动失败：%v", err)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serveErr = fmt.Errorf("网页服务异常停止：%w", err)
 		}
 		cancel()
 	}
@@ -113,6 +116,6 @@ func Run(ctx context.Context, configPath string) {
 	_ = httpServer.Shutdown(shutdown)
 	_ = httpServer.Close()
 	service.WaitForJobs()
-	_ = searchSvc.Close()
-	log.Println("后台任务已停止，未完成的索引事务已回滚，上传文件已保留。")
+	log.Println("网页服务已停止，后台任务已结束。")
+	return serveErr
 }

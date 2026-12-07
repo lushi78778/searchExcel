@@ -41,6 +41,7 @@ func OpenSearcher(dbPath string) (*SearcherService, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 一个服务实例串行执行 SQLite 写入和 WAL 检查点，避免连接间争抢同一文件。
 	db.SetMaxOpenConns(1)
 	const pragmas = `
 	PRAGMA busy_timeout=5000;

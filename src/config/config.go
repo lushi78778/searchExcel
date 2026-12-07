@@ -59,7 +59,10 @@ func Init(customPath ...string) {
 	if Conf.Paths.FilesPath == "" {
 		Conf.Paths.FilesPath = "./files"
 	}
-	if Conf.Database.Path == "" {
+	// 容器可通过环境变量将主库和 WAL 文件放到同一个挂载目录。
+	if path := os.Getenv("SEARCH_EXCEL_DATABASE_PATH"); path != "" {
+		Conf.Database.Path = path
+	} else if Conf.Database.Path == "" {
 		Conf.Database.Path = "./data.db"
 	}
 	// 索引与下载统一使用绝对路径，兼容 files 指向其他目录的符号链接。

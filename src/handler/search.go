@@ -162,6 +162,11 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 			})
 		}
 	}
+	metadataHeaders := []string{"关键词", "文件路径", "工作表", "行号"}
+	if len(metadataHeaders)+len(columns) > excelize.MaxColumns {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "结果加上来源信息后超过 Excel 的 16384 列上限，请改用 CSV 导出"})
+		return
+	}
 
 	f := excelize.NewFile()
 	defer f.Close()
@@ -173,7 +178,6 @@ func (h *SearchHandler) ExportXLSX(c *gin.Context) {
 		return
 	}
 
-	metadataHeaders := []string{"关键词", "文件路径", "工作表", "行号"}
 	headerRow := make([]any, 0, len(metadataHeaders)+len(columns))
 	occupied := map[string]bool{}
 	for _, heading := range metadataHeaders {

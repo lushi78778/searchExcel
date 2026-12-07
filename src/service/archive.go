@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,8 @@ const (
 	MaxZipEntries    int   = 10000
 )
 
+var errArchiveCleanup = errors.New("无法清理解压未完成的文件")
+
 // ArchiveBudget 跟踪递归解压过程中的字节总量、条目数与文件统计。
 type ArchiveBudget struct {
 	Bytes        int64
@@ -33,7 +36,9 @@ type ArchiveBudget struct {
 	Skipped      int
 	Archives     int
 	paths        []string
-	broker       *sse.Broker
+	broker       archiveReporter
+	trace        bool
+	privateBatch bool
 	ctx          context.Context
 	blocked      map[string]bool
 	publish      sync.Mutex
@@ -41,8 +46,17 @@ type ArchiveBudget struct {
 	lastProgress time.Time
 }
 
+type archiveReporter interface {
+	Notify(sse.ProgressUpdate)
+	Log(level, message string)
+}
+
 func ExtractExcel(path, dest string, broker *sse.Broker) error {
-	_, _, err := extractExcelPaths(path, dest, &ArchiveBudget{broker: broker})
+	budget := &ArchiveBudget{}
+	if broker != nil {
+		budget.broker = broker
+	}
+	_, _, err := extractExcelPaths(path, dest, budget)
 	return err
 }
 
@@ -81,6 +95,9 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 	}
 	if budget == nil {
 		budget = &ArchiveBudget{}
+	}
+	if budget.trace {
+		log.Printf("打开 ZIP：层级=%d 文件=%q", depth, path)
 	}
 	r, err := zip.OpenReader(path)
 	if err != nil {
@@ -145,6 +162,9 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 		if budget.Entries > MaxZipEntries {
 			return errors.New("压缩包及内嵌 ZIP 合计超过 10000 项，请分成小包上传")
 		}
+		if budget.trace {
+			log.Printf("检查 ZIP 条目：压缩包=%q 序号=%d 条目=%q 字节=%d", path, budget.Entries, f.Name, f.UncompressedSize64)
+		}
 		name := f.Name
 		if !utf8.ValidString(name) {
 			decoded, err := simplifiedchinese.GB18030.NewDecoder().String(name)
@@ -189,9 +209,15 @@ func ExtractArchive(path, dest string, budget *ArchiveBudget, depth int) error {
 				results <- extractionResult{path: target, err: err}
 				return
 			}
+			if budget.trace {
+				log.Printf("开始解压条目：文件=%q 压缩方法=%d 压缩字节=%d", target, f.Method, f.CompressedSize64)
+			}
 			err := budget.extractEntry(loopCtx, f, target)
 			schedule.release()
-			skip := fileUnavailable(err)
+			if budget.trace {
+				log.Printf("解压条目结束：文件=%q 错误=%v", target, err)
+			}
+			skip := !errors.Is(err, errArchiveCleanup) && fileUnavailable(err)
 			results <- extractionResult{path: target, excel: ext != ".zip", skip: skip, err: err}
 		}(f, target, ext)
 		if ext == ".zip" {
@@ -231,6 +257,13 @@ func (b *ArchiveBudget) extractEntry(ctx context.Context, f *zip.File, target st
 	defer src.Close()
 	reader := &contextReader{ctx: ctx, r: src}
 	size := int64(f.UncompressedSize64)
+	if b.privateBatch {
+		// 上传批次在完整校验前不可见，可以直接写入文件，完成后统一发布批次目录。
+		if b.trace {
+			log.Printf("开始写入解压条目：文件=%q", target)
+		}
+		return copyArchiveEntry(reader, target, size)
+	}
 	stage, err := os.MkdirTemp(filepath.Dir(target), ".unpack-")
 	if err != nil {
 		return err
@@ -254,11 +287,18 @@ func (b *ArchiveBudget) extractEntry(ctx context.Context, f *zip.File, target st
 	return os.Rename(staged, target)
 }
 
-func copyArchiveEntry(src io.Reader, target string, size int64) error {
+func copyArchiveEntry(src io.Reader, target string, size int64) (err error) {
 	dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		return fmt.Errorf("压缩包中存在重名路径或文件无法保存：%w", err)
 	}
+	defer func() {
+		if err != nil {
+			if removeErr := os.Remove(target); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				err = errors.Join(err, errArchiveCleanup, removeErr)
+			}
+		}
+	}()
 	n, copyErr := io.CopyBuffer(dst, io.LimitReader(src, size+1), make([]byte, 256<<10))
 	closeErr := dst.Close()
 	if copyErr != nil {
